@@ -85,6 +85,49 @@ func (q *Queries) GetAPIKeyByPrefix(ctx context.Context, prefix string) (ApiKey,
 	return i, err
 }
 
+const getIngestKey = `-- name: GetIngestKey :one
+SELECT k.id, k.tenant_id, k.kind, k.key_hash, k.revoked_at,
+       q.spans_per_sec, q.logs_per_sec, q.max_payload_bytes,
+       r.traces_days, r.logs_days
+FROM api_keys k
+JOIN quotas q ON q.tenant_id = k.tenant_id
+JOIN retention_policies r ON r.tenant_id = k.tenant_id
+WHERE k.prefix = $1
+`
+
+type GetIngestKeyRow struct {
+	ID              uuid.UUID
+	TenantID        uuid.UUID
+	Kind            string
+	KeyHash         []byte
+	RevokedAt       *time.Time
+	SpansPerSec     int32
+	LogsPerSec      int32
+	MaxPayloadBytes int32
+	TracesDays      int16
+	LogsDays        int16
+}
+
+// Everything ingest needs for one key in a single round trip: the hash to
+// compare, the tenant's limits and the retention copied into each row.
+func (q *Queries) GetIngestKey(ctx context.Context, prefix string) (GetIngestKeyRow, error) {
+	row := q.db.QueryRow(ctx, getIngestKey, prefix)
+	var i GetIngestKeyRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Kind,
+		&i.KeyHash,
+		&i.RevokedAt,
+		&i.SpansPerSec,
+		&i.LogsPerSec,
+		&i.MaxPayloadBytes,
+		&i.TracesDays,
+		&i.LogsDays,
+	)
+	return i, err
+}
+
 const listAPIKeys = `-- name: ListAPIKeys :many
 SELECT id, tenant_id, name, kind, prefix, created_by, created_at, last_used_at, revoked_at
 FROM api_keys

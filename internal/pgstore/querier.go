@@ -22,6 +22,9 @@ type Querier interface {
 	GetAPIKeyByPrefix(ctx context.Context, prefix string) (ApiKey, error)
 	// The tenant a user lands in when they do not choose one at login.
 	GetFirstMembership(ctx context.Context, userID uuid.UUID) (GetFirstMembershipRow, error)
+	// Everything ingest needs for one key in a single round trip: the hash to
+	// compare, the tenant's limits and the retention copied into each row.
+	GetIngestKey(ctx context.Context, prefix string) (GetIngestKeyRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMembershipBySlug(ctx context.Context, arg GetMembershipBySlugParams) (GetMembershipBySlugRow, error)
 	// Row lock so two concurrent refreshes with the same token cannot both win.

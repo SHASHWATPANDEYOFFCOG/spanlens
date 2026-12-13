@@ -23,3 +23,14 @@ SELECT * FROM api_keys WHERE prefix = $1;
 -- Updated at most once a minute per key to avoid a write on every request.
 UPDATE api_keys SET last_used_at = now()
 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute');
+
+-- name: GetIngestKey :one
+-- Everything ingest needs for one key in a single round trip: the hash to
+-- compare, the tenant's limits and the retention copied into each row.
+SELECT k.id, k.tenant_id, k.kind, k.key_hash, k.revoked_at,
+       q.spans_per_sec, q.logs_per_sec, q.max_payload_bytes,
+       r.traces_days, r.logs_days
+FROM api_keys k
+JOIN quotas q ON q.tenant_id = k.tenant_id
+JOIN retention_policies r ON r.tenant_id = k.tenant_id
+WHERE k.prefix = $1;
