@@ -1,0 +1,169 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned to commit SHAs (tags can be moved); the comment names the release.
+jobs:
+  go:
+    name: go (lint, vet, unit tests with -race, govulncheck)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with: { version: v2.16.0 }
+      - run: go vet ./... && go vet -tags integration ./...
+      - run: go test -race -count=1 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  integration:
+    name: integration (PostgreSQL via testcontainers)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: go test -race -count=1 -tags integration ./...
+
+  migrations:
+    name: migrations (apply twice, down, up again)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env: { POSTGRES_DB: spanlens, POSTGRES_USER: spanlens, POSTGRES_PASSWORD: ci-only-password }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U spanlens -d spanlens" --health-interval 3s --health-timeout 3s --health-retries 30
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.9.54.4
+        env: { CLICKHOUSE_DB: spanlens, CLICKHOUSE_USER: spanlens, CLICKHOUSE_PASSWORD: ci-only-password }
+        ports: ["9000:9000", "8123:8123"]
+        options: >-
+          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:8123/ping" --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      # Throwaway credentials for the job's own service containers.
+      CH_PASSWORD: ci-only-password
+      PG: postgres://spanlens:ci-only-password@localhost:5432/spanlens?sslmode=disable
+      CH: clickhouse://spanlens:ci-only-password@localhost:9000/spanlens
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
+      - name: PostgreSQL
+        run: |
+          goose -dir db/postgres/migrations postgres "$PG" up
+          goose -dir db/postgres/migrations postgres "$PG" up      # second run must be a no-op
+          goose -dir db/postgres/migrations postgres "$PG" reset   # every Down works
+          goose -dir db/postgres/migrations postgres "$PG" up
+          goose -dir db/postgres/migrations postgres "$PG" status
+      - name: ClickHouse
+        run: |
+          goose -dir db/clickhouse/migrations clickhouse "$CH" up
+          goose -dir db/clickhouse/migrations clickhouse "$CH" up
+          goose -dir db/clickhouse/migrations clickhouse "$CH" reset
+          goose -dir db/clickhouse/migrations clickhouse "$CH" up
+          goose -dir db/clickhouse/migrations clickhouse "$CH" status
+          curl -fsS --user "spanlens:${CH_PASSWORD}" "http://localhost:8123/?query=SHOW%20TABLES%20FROM%20spanlens"
+
+  web:
+    name: web (lint, typecheck, unit tests, build)
+    runs-on: ubuntu-24.04
+    defaults:
+      run: { working-directory: apps/web }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+        env: { NEXT_TELEMETRY_DISABLED: "1" }
+
+  compose:
+    name: compose (stack up, API smoke, migrations twice, demo shop exports)
+    runs-on: ubuntu-24.04
+    needs: [go]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Write .env with throwaway secrets
+        run: |
+          cp .env.example .env
+          sed -i "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$(openssl rand -base64 48 | tr -d '\n')|" .env
+          sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" .env
+          sed -i "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=$(openssl rand -hex 16)|" .env
+      - name: Validate compose file
+        run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile demo config --quiet
+      - name: Start the stack
+        run: docker compose -f deploy/compose/docker-compose.yml --env-file .env up -d --build api ingest processor redis redpanda-init
+      - name: Health and API smoke test
+        run: |
+          for port in 8080 8081 8082; do
+            curl -fsS --retry 60 --retry-all-errors --retry-delay 2 "http://localhost:$port/readyz"; echo
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/api/v1/auth/signup \
+            -H 'Content-Type: application/json' -H 'Origin: http://localhost:3000' \
+            -d '{"email":"ci@example.test","password":"ci-smoke-password-1","tenant_name":"CI"}')
+          test "$code" = 201 || { echo "signup returned $code"; exit 1; }
+      - name: Migrations are idempotent in compose
+        run: |
+          docker compose -f deploy/compose/docker-compose.yml --env-file .env run --rm migrate-postgres
+          docker compose -f deploy/compose/docker-compose.yml --env-file .env run --rm migrate-clickhouse
+      - name: Demo shop exports to the Collector
+        env: { DEMO_RATE: "5", DEMO_DURATION: "40s" }
+        run: |
+          mkdir -p demo/collector/out && chmod 0777 demo/collector/out
+          docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile demo up -d --build \
+            demo-collector demo-inventory demo-checkout demo-frontend-api demo-traffic
+          sleep 55
+          python3 demo/collector/check_traces.py demo/collector/out/traces.jsonl
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile demo logs --tail=200
+      - name: Tear down
+        if: always()
+        run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile demo down -v
+
+  demo:
+    name: demo services (vet, build, syntax)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: demo/checkout/go.mod, cache-dependency-path: demo/checkout/go.sum }
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with: { version: v2.16.0, working-directory: demo/checkout }
+      - run: cd demo/checkout && go vet ./... && go build -o /dev/null . && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: cd demo/frontend-api && node --check server.cjs && node --check instrumentation.cjs
+      - run: python3 -m py_compile demo/inventory/app.py demo/collector/check_traces.py
+
+  security:
+    name: security (gitleaks, trivy)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
