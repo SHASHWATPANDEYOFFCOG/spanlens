@@ -1,0 +1,9 @@
+# Normalise line endings so shell scripts, SQL and golden files are
+# identical on Windows and Linux CI.
+* text=auto eol=lf
+
+*.pb   binary
+*.png  binary
+*.gif  binary
+*.ico  binary
+*.woff2 binary
