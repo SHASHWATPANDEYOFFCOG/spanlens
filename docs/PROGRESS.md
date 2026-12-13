@@ -41,10 +41,10 @@ What this machine can and cannot verify:
 | Phase | Week | Status | Verified |
 | --- | --- | --- | --- |
 | 0-1 Foundations | 1 | At gate: waiting on CI (needs a GitHub remote) | 15 of 21 items verified |
-| 2 Ingest path | 2 | Not started | 0 |
+| 2 Ingest path | 2 | Built; ClickHouse half of the gate waits on CI | 6 of 10 items verified |
 | 3 Query basics | 3 | Not started | 0 |
 | 4 MVP deploy | 4 | Not started | 0 |
-| 5 Tail sampling | 5 | Not started | 0 |
+| 5 Tail sampling | 5 | Sampler, rebalance flush and pre-sampling rows built early (the processor needed them) | 3 of 6 items verified |
 | 6 Metrics and alerts | 6 | Not started | 0 |
 | 7 Reliability and performance | 7 | Not started | 0 |
 | 8 Polish and proof | 8 | Not started | 0 |
@@ -87,12 +87,16 @@ Gate (evidence required)
 - [x] Demo shop runs and exports to a local Collector (evidence below)
 
 ## Phase 2: Ingest path (week 2)
-- [ ] OTLP HTTP and gRPC receivers, flattening, validation, key auth
-- [ ] Produce to Redpanda keyed by trace ID
-- [ ] Processor v0: batch-write all spans (no sampling); commit offsets after insert
+- [x] OTLP/HTTP (protobuf and JSON, gzip) and OTLP/gRPC (gzip) receivers; flattening, validation, redaction, ingest-key auth with cache, partial success, 413/429/503 with Retry-After, gRPC RetryInfo
+- [x] Produce to Kafka keyed by trace ID, one record per (resource, scope, trace), tenant and retention in headers. Verified against kfake (franz-go's in-process Kafka) and through the real `ingest` binary; not yet against Redpanda.
+- [x] Redis token-bucket quotas with local leasing (tested against miniredis; not yet against Redis)
+- [x] Processor: decode, tail-sample, batch-write, commit offsets only after insert; pause fetching when the writer buffer is full; decide, flush and commit on rebalance and on shutdown. Unit-tested with kfake and a recording store (rebalance test included).
+- [!] ClickHouse writer and dedup migration 00002: unit-tested with a fake store; the insert round-trip and dedup-token test (`internal/chstore/insert_integration_test.go`) runs only in CI.
 - [ ] Onboarding page with env vars and first-span indicator
-- [ ] Golden-file OTLP tests; integration test ingest to ClickHouse
-- [ ] Gate: demo shop traces stored; row counts match produced counts
+- [x] Golden-file tests from real Go, Python and Node SDK payloads (`internal/otlp/testdata/golden`)
+- [!] Integration test ingest to ClickHouse: the CI compose job checks it end to end (below)
+- [x] Demo shop to Collector to `ingest` binary: every span the shop sent reached the topic (evidence below)
+- [!] Gate: demo shop traces stored; row counts match produced counts. Written as the CI compose step "Phase 2 gate"; needs a GitHub remote.
 
 ## Phase 3: Query basics (week 3)
 - [ ] Trace-by-ID via trace_index; tree assembly, skew handling, critical path
@@ -108,10 +112,11 @@ Gate (evidence required)
 - [ ] Gate: public HTTPS deployment with live demo traffic; demo video draft
 
 ## Phase 5: Tail sampling (week 5)
-- [ ] Sampler: timing wheel, decision LRU, limits, deterministic hash, sample weights
-- [ ] Rebalance flush; pre-sampling entry_spans and edges_raw
+- [x] Sampler: timing wheel, decision LRU with TTL, trace and span limits with forced decisions, deterministic hash, sample weights (97.6 % coverage, benchmark below)
+- [x] Rebalance flush; pre-sampling entry_spans and edges_raw (processor tests)
 - [ ] Sampling settings page
-- [ ] Unit: policies, limits. Integration: errors always kept, rebalance
+- [x] Unit: policies, limits; processor test: error traces kept at base rate 0, others dropped
+- [!] Integration with Redpanda and ClickHouse: errors always kept at a 1 % base rate
 - [ ] Gate: error traces kept at 1% base rate (test); keep ratio on Grafana
 
 ## Phase 6: Metrics and alerts (week 6)
@@ -271,3 +276,48 @@ INF no leaks found
 - CI has never run (no remote). Until it does: `-race`, the testcontainers path, ClickHouse migrations, `docker compose` (stack and demo profile), Docker image builds and trivy are unverified.
 - Graceful SIGTERM shutdown (not exercised on Windows).
 - The web app in a real browser against the API (covered by component tests, the build and the curl smoke test only).
+
+### Phase 2, recorded 2026-12-13 on the same machine
+
+Unit tests (`go test -count=1 ./...`), lint (`golangci-lint run ./...`: `0 issues.`):
+
+```
+ok  	spanlens/internal/chstore	0.560s
+ok  	spanlens/internal/offsets	0.685s
+ok  	spanlens/internal/otlp	0.501s
+ok  	spanlens/internal/otlp/receiver	0.581s
+ok  	spanlens/internal/presample	0.234s
+ok  	spanlens/internal/processor	4.875s
+ok  	spanlens/internal/quota	0.819s
+ok  	spanlens/internal/sampler	0.160s
+ok  	spanlens/internal/tenancy	1.195s
+ok  	spanlens/internal/writer	0.353s
+```
+
+Coverage: otlp 88.7 %, receiver 88.5 %, quota 97.3 %, sampler 97.6 %, presample 100 %, offsets 98.2 %, writer 96.9 %, processor 79.8 %, chstore 30.8 % (the insert path needs ClickHouse). The processor tests ran three times in a row (`-count=3`) without a failure.
+
+Sampler benchmark, 100,000 traces x 10 spans per iteration, AMD Ryzen 5 5500U:
+
+```
+BenchmarkSampler-12   3   523817367 ns/op   1909071 spans/s   461391082 B/op   1111129 allocs/op
+```
+
+End to end through the real `ingest` binary. Stand-ins, because this machine has no Docker: kfake for Kafka and miniredis for Redis, in a throwaway harness outside the repo. PostgreSQL 18.7 is native. The tenant and ingest key were created through the real API (`POST /api/v1/auth/signup` 201, `POST /api/v1/api-keys` 201). Demo shop (k6 at 5 req/s for 30 s, `FAULT_PAYMENT_ERROR_RATE=0.2`) to otelcol-contrib 0.167.0 to ingest over OTLP/HTTP:
+
+```
+topic:      {"records":{"spans.v1":680},"spans_by_service":{"checkout":264,"frontend-api":415,"inventory":267},"traces":239}
+collector:  spans: 946  traces: 239, crossing all three services: 88  (PASS)
+ingest:     spanlens_ingest_spans_total{result="accepted",signal="spans"} 946
+```
+
+The same over OTLP/gRPC (k6 15 s). The first attempt failed with `grpc: Decompressor is not installed for grpc-encoding "gzip"`, which is fixed in `aac1512` with a regression test. After the fix:
+
+```
+collector file: {'checkout': 147, 'inventory': 143, 'frontend-api': 223}  513 spans
+topic delta:    checkout 411-264=147, frontend-api 638-415=223, inventory 410-267=143
+ingest:         spanlens_ingest_spans_total{result="accepted",signal="spans"} 513, 11 gRPC requests, all outcome="ok"
+```
+
+Golden payloads: resource attributes that named the capture machine (host name and ID, OS user, paths) were replaced with neutral values before commit, and the files were grepped for the originals. Spans are as the SDKs sent them.
+
+Not verified here: the processor binary (needs ClickHouse), Redpanda and Redis themselves, SIGTERM drain (the CI compose job checks it), `-race`.
