@@ -8,7 +8,7 @@
 -- skipped by time filters and dropped cheaply by TTL.
 --
 -- The `start` and `end` columns are quoted because END is a SQL keyword.
--- Deduplication settings for retried inserts arrive in phase 7 as a separate,
+-- Deduplication settings for retried inserts are set by 00002 as a separate,
 -- non-destructive migration (ALTER TABLE ... MODIFY SETTING).
 
 -- +goose Up
