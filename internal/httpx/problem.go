@@ -47,6 +47,16 @@ func Validation(errs ...FieldError) *Problem {
 	return &Problem{Type: "/problems/validation", Title: "Invalid input", Status: http.StatusUnprocessableEntity, Errors: errs}
 }
 
+// BadParams reports invalid query parameters (400) with per-field errors.
+func BadParams(errs ...FieldError) *Problem {
+	return &Problem{Type: "/problems/bad-request", Title: "Invalid query parameters", Status: http.StatusBadRequest, Errors: errs}
+}
+
+// QueryLimit reports a query that hit a server-side resource limit.
+func QueryLimit(detail string) *Problem {
+	return &Problem{Type: "/problems/query-limit", Title: "Query too expensive", Status: http.StatusUnprocessableEntity, Detail: detail}
+}
+
 func Unauthorized(detail string) *Problem {
 	return &Problem{Type: "/problems/unauthorized", Title: "Unauthorized", Status: http.StatusUnauthorized, Detail: detail}
 }
