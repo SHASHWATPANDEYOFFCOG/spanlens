@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Playwright output (screenshots are reviewed locally; see docs/UI_CONSISTENCY_AUDIT.md)
+/e2e/.results/
+/e2e/screenshots/
