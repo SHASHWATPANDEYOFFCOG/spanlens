@@ -365,3 +365,15 @@ func TestGRPCTooLarge(t *testing.T) {
 		t.Fatalf("code %v", grpcCodeFor(err))
 	}
 }
+
+// The Collector's OTLP/gRPC exporter and many SDKs send gzip by default.
+// The test names the codec as a string instead of importing grpc's gzip
+// package, so it passes only if the receiver package itself registers it.
+func TestGRPCAcceptsGzip(t *testing.T) {
+	e := newEnv(t, defaultTenant, nil)
+	traces := coltracepb.NewTraceServiceClient(e.grpc)
+	authed := metadata.AppendToOutgoingContext(context.Background(), "authorization", goodKey)
+	if _, err := traces.Export(authed, traceReq(0x0d), grpc.UseCompressor("gzip")); err != nil {
+		t.Fatalf("gzip export: %v", err)
+	}
+}
