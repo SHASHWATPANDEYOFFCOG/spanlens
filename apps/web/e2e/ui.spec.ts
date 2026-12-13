@@ -16,7 +16,12 @@ const pages = [
   { path: "/logs", heading: "Logs", name: "logs" },
   { path: "/map", heading: "Service map", name: "map" },
   { path: "/onboarding", heading: "Send telemetry", name: "onboarding" },
-  { path: "/settings/api-keys", heading: "API keys", name: "api-keys" },
+  { path: "/alerts", heading: "Alerts", name: "alerts" },
+  { path: "/settings/api-keys", heading: "Settings", name: "api-keys" },
+  { path: "/settings/retention", heading: "Settings", name: "settings-retention" },
+  { path: "/settings/sampling", heading: "Settings", name: "settings-sampling" },
+  { path: "/settings/quotas", heading: "Settings", name: "settings-quotas" },
+  { path: "/settings/members", heading: "Settings", name: "settings-members" },
 ];
 
 async function axe(page: Page) {
@@ -167,4 +172,50 @@ test("live tail shows arrivals", async ({ page }) => {
   await page.goto("/logs");
   await page.getByRole("button", { name: "Live tail" }).click();
   await expect(page.getByRole("list", { name: "Log records" }).getByText(/handled request|reserve failed/).first()).toBeVisible();
+});
+
+test("alert rule: create shows the secret once, test measures, history filters", async ({ page }) => {
+  await prepare(page);
+  await page.goto("/alerts");
+  await expect(page.getByRole("row", { name: /Checkout p95 latency/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "New rule" }).first().click();
+  const drawer = page.getByRole("dialog");
+  await drawer.getByLabel("Name").fill("Checkout errors");
+  await drawer.getByLabel("Measure", { exact: true }).selectOption("error_rate");
+  await drawer.getByLabel("Service", { exact: true }).fill("checkout");
+  await drawer.getByLabel("Webhook URL").fill("https://hooks.example.com/spanlens");
+  await expect(drawer.getByRole("region", { name: "Preview" })).toBeVisible();
+  await page.screenshot({ path: "e2e/screenshots/dark/alerts-editor-1440.png" });
+  await axe(page);
+  const created = page.waitForRequest((r) => r.url().endsWith("/api/v1/alert-rules") && r.method() === "POST");
+  await drawer.getByRole("button", { name: "Create rule" }).click();
+  const body = (await created).postDataJSON();
+  expect(body).toMatchObject({ name: "Checkout errors", kind: "error_rate", service: "checkout", threshold: 0.05 });
+  await expect(page.getByText("Save this signing secret now")).toBeVisible();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await expect(page.getByText("Save this signing secret now")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Test Checkout p95 latency" }).click();
+  await page.getByRole("button", { name: "Measure now" }).click();
+  await expect(page.getByRole("dialog")).toContainText("912ms");
+  await page.keyboard.press("Escape");
+
+  const history = page.getByRole("list", { name: "State changes" });
+  await expect(history.getByRole("listitem")).toHaveCount(3);
+  await page.getByLabel("Rule", { exact: true }).selectOption({ label: "Payments error rate" });
+  await expect(history.getByRole("listitem")).toHaveCount(1);
+  await expect(history).toContainText("Payments error rate");
+});
+
+test("settings: sampling saves in API units", async ({ page }) => {
+  await prepare(page);
+  await page.goto("/settings/sampling");
+  await expect(page.getByRole("link", { name: "Sampling" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  await page.getByLabel("Base rate (% of other traces kept)").fill("25");
+  const saved = page.waitForRequest((r) => r.url().endsWith("/api/v1/settings/sampling") && r.method() === "PUT");
+  await page.getByRole("button", { name: "Save" }).click();
+  expect((await saved).postDataJSON()).toEqual({ base_rate: 0.25, decision_wait_ms: 10000, slow_threshold_ms: { checkout: 1500, "frontend-api": 2000 } });
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
 });

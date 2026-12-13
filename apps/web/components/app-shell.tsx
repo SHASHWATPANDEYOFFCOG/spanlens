@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, KeyRound, LogOut, Menu, Network, Rocket, ScrollText, Waypoints, X } from "lucide-react";
+import { Activity, BellRing, LogOut, Menu, Network, Rocket, ScrollText, Settings, Waypoints, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Dialog } from "radix-ui";
@@ -20,6 +20,8 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
   /** Whether the page uses the global time range (carried across links, picker shown). */
   ranged: boolean;
+  /** Path prefix that marks the item active, when it differs from href. */
+  match?: string;
 }
 
 const investigate: NavItem[] = [
@@ -27,10 +29,11 @@ const investigate: NavItem[] = [
   { href: "/traces", label: "Traces", icon: Waypoints, ranged: true },
   { href: "/logs", label: "Logs", icon: ScrollText, ranged: true },
   { href: "/map", label: "Service map", icon: Network, ranged: true },
+  { href: "/alerts", label: "Alerts", icon: BellRing, ranged: true },
 ];
 const setup: NavItem[] = [
   { href: "/onboarding", label: "Send data", icon: Rocket, ranged: false },
-  { href: "/settings/api-keys", label: "API keys", icon: KeyRound, ranged: false },
+  { href: "/settings/api-keys", label: "Settings", icon: Settings, ranged: false, match: "/settings" },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -45,7 +48,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
     <div className="flex flex-col gap-0.5">
       <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{title}</p>
       {items.map((item) => {
-        const active = isActive(pathname, item.href);
+        const active = isActive(pathname, item.match ?? item.href);
         return (
           <Link
             key={item.href}

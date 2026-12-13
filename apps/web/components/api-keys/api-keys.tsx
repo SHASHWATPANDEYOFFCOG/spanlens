@@ -4,11 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Plus } from "lucide-react";
 import { useState } from "react";
 import { useSession } from "@/components/auth/session-provider";
-import { PageContainer, PageHeader } from "@/components/layout";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { TextInput } from "@/components/form";
 import { api, ApiError } from "@/lib/api";
 
 export interface ApiKey {
@@ -115,9 +113,12 @@ export function CreateKeyForm({ onCreated }: { onCreated: (k: CreatedKey) => voi
         create.mutate({ name, kind }, { onSuccess: () => form.reset() });
       }}
     >
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="key-name">Name</Label>
-        <Input
+      {/* Label styles match components/form Field so both labels share a baseline. */}
+      <div className="flex flex-col gap-1">
+        <label htmlFor="key-name" className="text-xs text-muted-foreground">
+          Name
+        </label>
+        <TextInput
           id="key-name"
           name="name"
           required
@@ -128,13 +129,13 @@ export function CreateKeyForm({ onCreated }: { onCreated: (k: CreatedKey) => voi
           aria-describedby={err?.fieldError("name") ? "key-name-error" : undefined}
         />
       </div>
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 text-sm font-medium">Kind</legend>
-        <div className="flex gap-1 rounded-md border p-0.5" role="radiogroup">
+      <fieldset className="flex flex-col">
+        <legend className="mb-1 text-xs text-muted-foreground">Kind</legend>
+        <div className="flex h-control items-stretch gap-1 rounded-md border p-0.5" role="radiogroup">
           {(["ingest", "query"] as const).map((k) => (
             <label
               key={k}
-              className="cursor-pointer rounded-sm px-2.5 py-1 text-sm has-checked:bg-accent has-checked:text-accent-foreground has-focus-visible:outline-2 has-focus-visible:outline-ring"
+              className="flex cursor-pointer items-center rounded-sm px-2.5 text-sm has-checked:bg-accent has-checked:text-accent-foreground has-focus-visible:outline-2 has-focus-visible:outline-ring"
             >
               <input type="radio" name="kind" value={k} checked={kind === k} onChange={() => setKind(k)} className="sr-only" />
               {k === "ingest" ? "Ingest" : "Query"}
@@ -142,7 +143,7 @@ export function CreateKeyForm({ onCreated }: { onCreated: (k: CreatedKey) => voi
           ))}
         </div>
       </fieldset>
-      <Button type="submit" disabled={create.isPending}>
+      <Button type="submit" size="sm" disabled={create.isPending}>
         <Plus aria-hidden />
         {create.isPending ? "Creating…" : "Create key"}
       </Button>
@@ -214,7 +215,7 @@ function KeyRow({ k, canRevoke }: { k: ApiKey; canRevoke: boolean }) {
   );
 }
 
-/** Lists, creates and revokes the workspace's API keys. Admins and owners only. */
+/** Lists, creates and revokes the workspace's API keys. Admins and owners only; rendered inside SettingsShell. */
 export function ApiKeys() {
   const { session } = useSession();
   const isAdmin = session?.role === "admin" || session?.role === "owner";
@@ -226,8 +227,8 @@ export function ApiKeys() {
   });
 
   return (
-    <PageContainer>
-      <PageHeader title="API keys" description="Ingest keys send telemetry to Spanlens. Query keys read it through the API." />
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-foreground-secondary">Ingest keys send telemetry to Spanlens. Query keys read it through the API.</p>
 
       {!isAdmin ? (
         <EmptyState title="Only admins can manage API keys">
@@ -273,6 +274,6 @@ export function ApiKeys() {
           )}
         </>
       )}
-    </PageContainer>
+    </div>
   );
 }

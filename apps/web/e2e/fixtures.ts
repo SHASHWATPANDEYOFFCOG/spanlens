@@ -189,6 +189,115 @@ const map = {
   ],
 };
 
+const ruleState = (state: string, sinceAgo: number, value: number | null) => ({ state, since: iso(NOW - sinceAgo), last_value: value, last_evaluated_at: iso(NOW - 12_000) });
+
+const alertRules = [
+  {
+    id: "r1",
+    name: "Checkout p95 latency",
+    kind: "p95_latency",
+    service: "checkout",
+    span_name: "",
+    log_query: "",
+    comparator: "gt",
+    threshold: 800,
+    window_s: 300,
+    for_s: 300,
+    severity: "critical",
+    webhook_url: "https://hooks.example.com/…",
+    enabled: true,
+    created_by: "u1",
+    created_at: iso(NOW - 7 * 86_400_000),
+    updated_at: iso(NOW - 2 * 86_400_000),
+    state: ruleState("firing", 1_260_000, 912),
+  },
+  {
+    id: "r2",
+    name: "Payments error rate",
+    kind: "error_rate",
+    service: "checkout",
+    span_name: "POST /pay",
+    log_query: "",
+    comparator: "gt",
+    threshold: 0.02,
+    window_s: 300,
+    for_s: 120,
+    severity: "warning",
+    webhook_url: "https://hooks.example.com/…",
+    enabled: true,
+    created_by: "u1",
+    created_at: iso(NOW - 6 * 86_400_000),
+    updated_at: iso(NOW - 6 * 86_400_000),
+    state: ruleState("pending", 60_000, 0.049),
+  },
+  {
+    id: "r3",
+    name: "Inventory timeouts in logs",
+    kind: "log_match_count",
+    service: "inventory",
+    span_name: "",
+    log_query: "timeout",
+    comparator: "gte",
+    threshold: 10,
+    window_s: 600,
+    for_s: 0,
+    severity: "info",
+    webhook_url: "https://hooks.example.com/…",
+    enabled: false,
+    created_by: "u1",
+    created_at: iso(NOW - 3 * 86_400_000),
+    updated_at: iso(NOW - 86_400_000),
+    state: ruleState("ok", 3 * 86_400_000, 2),
+  },
+];
+
+const delivery = (id: string, status: string, attempts: number, code: number | null, error: string | null, at: number) => ({
+  id,
+  status,
+  attempts,
+  last_status_code: code,
+  last_error: error,
+  delivered_at: status === "delivered" ? iso(at + 400) : null,
+});
+
+const alertEvents = [
+  { id: "e3", rule_id: "r2", rule_name: "Payments error rate", from_state: "ok", to_state: "pending", value: 0.049, example_trace_ids: [], at: iso(NOW - 60_000), deliveries: [] },
+  {
+    id: "e2",
+    rule_id: "r1",
+    rule_name: "Checkout p95 latency",
+    from_state: "pending",
+    to_state: "firing",
+    value: 912,
+    example_trace_ids: ["4bf92f3577b34da6a3ce929d0e0e4736", "0af7651916cd43dd8448eb211c80319c"],
+    at: iso(NOW - 1_260_000),
+    deliveries: [delivery("d2", "pending", 2, 503, "receiver answered 503", NOW - 1_260_000)],
+  },
+  {
+    id: "e1",
+    rule_id: "r1",
+    rule_name: "Checkout p95 latency",
+    from_state: "firing",
+    to_state: "ok",
+    value: 410,
+    example_trace_ids: [],
+    at: iso(NOW - 86_400_000),
+    deliveries: [delivery("d1", "delivered", 1, 204, null, NOW - 86_400_000)],
+  },
+];
+
+const settingsFixtures = {
+  retention: { traces_days: 7, logs_days: 14, updated_at: iso(NOW - 10 * 86_400_000) },
+  sampling: { keep_errors: true, slow_threshold_ms: { checkout: 1500, "frontend-api": 2000 }, base_rate: 0.1, decision_wait_ms: 10_000, updated_at: iso(NOW - 4 * 86_400_000), applies_within_s: 30 },
+  quotas: { spans_per_sec: 5000, logs_per_sec: 5000, max_payload_bytes: 4 * 1024 * 1024, updated_at: iso(NOW - 10 * 86_400_000), editable: true, applies_within_s: 30 },
+};
+
+const members = [
+  { user_id: "u1", email: "dev@example.com", role: "owner", joined_at: iso(NOW - 10 * 86_400_000) },
+  { user_id: "u2", email: "oncall@example.com", role: "developer", joined_at: iso(NOW - 8 * 86_400_000) },
+  { user_id: "u3", email: "reader@example.com", role: "viewer", joined_at: iso(NOW - 2 * 86_400_000) },
+];
+
 export type Mode = "data" | "empty" | "error";
 
 /** Serves fixture responses for every API call the app makes. */
@@ -205,7 +314,7 @@ export async function mockApi(page: Page, mode: Mode = "data", opts: { traceSize
           "Access-Control-Allow-Origin": "http://localhost:3100",
           "Access-Control-Allow-Credentials": "true",
           "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept",
-          "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE",
+          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE",
         },
       });
     }
@@ -249,6 +358,28 @@ export async function mockApi(page: Page, mode: Mode = "data", opts: { traceSize
           ? []
           : [{ id: "k1", name: "demo-shop", kind: "ingest", prefix: "7c1e0a2b", created_by: "u1", created_at: iso(NOW - 86_400_000), last_used_at: iso(NOW - 5000), revoked_at: null }],
       });
+    const method = route.request().method();
+    if (path === "/alert-rules" && method === "POST") {
+      const spec = route.request().postDataJSON() as Record<string, unknown>;
+      const rule = { ...alertRules[0], ...spec, id: "r4", webhook_url: "https://hooks.example.com/…", state: ruleState("ok", 0, null) };
+      // A made-up, obviously fake value so the "shown once" panel can render.
+      return json({ alert_rule: rule, secret: `whsec_${"fixture".repeat(6)}` }, 201);
+    }
+    if (path === "/alert-rules") return json({ alert_rules: empty ? [] : alertRules });
+    if (/^\/alert-rules\/[^/]+\/test$/.test(path)) {
+      const send = url.searchParams.get("send") === "true";
+      return json({ value: 912, breached: true, notification: {}, ...(send ? { delivery: { ok: true, status_code: 204 } } : {}) });
+    }
+    if (path === "/alert-events") {
+      const rule = url.searchParams.get("rule_id");
+      return json({ alert_events: empty ? [] : alertEvents.filter((e) => !rule || e.rule_id === rule) });
+    }
+    if (path === "/settings/retention" || path === "/settings/sampling" || path === "/settings/quotas") {
+      const current = settingsFixtures[path.slice("/settings/".length) as keyof typeof settingsFixtures];
+      if (method === "PUT") return json({ ...current, ...(route.request().postDataJSON() as object), updated_at: iso(NOW) });
+      return json(current);
+    }
+    if (path === "/members") return json({ members });
     return json({ type: "about:blank", title: "Not mocked", status: 404, detail: path }, 404);
   });
 }
