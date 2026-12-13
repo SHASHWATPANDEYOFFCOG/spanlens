@@ -15,8 +15,9 @@ import (
 
 // The example from the Standard Webhooks specification's test suite.
 func TestSignMatchesStandardWebhooksVector(t *testing.T) {
-	secret := "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
-	got, err := Sign(secret, "msg_p5jXN8AQM9LWM0D4loKWxJek", time.Unix(1614265330, 0), []byte(`{"test": 2432232314}`))
+	// Published test vector, not a credential.
+	secret := "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"                                                                 // gitleaks:allow
+	got, err := Sign(secret, "msg_p5jXN8AQM9LWM0D4loKWxJek", time.Unix(1614265330, 0), []byte(`{"test": 2432232314}`)) // gitleaks:allow
 	if err != nil {
 		t.Fatal(err)
 	}

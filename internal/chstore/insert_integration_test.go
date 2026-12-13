@@ -35,14 +35,18 @@ func TestInsertRoundTripAndDedupToken(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.InsertLogs(ctx, []otlp.LogRow{{TenantID: "t1", Timestamp: now, Body: "hi", RetentionDays: 7}}, "logs:x"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.InsertEntrySpans(ctx, []presample.EntrySpan{{TenantID: "t1", Timestamp: now, ServiceName: "checkout", SpanName: "GET /cart", DurationNs: 1500, IsError: 1}}, "entry:x"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.InsertEdges(ctx, []presample.Edge{{TenantID: "t1", Timestamp: now, ParentService: "frontend", ChildService: "checkout", DurationNs: 1500}}, "edges:x"); err != nil {
-		t.Fatal(err)
+	// Every other table is retried too: the materialized views behind
+	// red_1m, service_edges_1m and trace_index must not count a retry twice.
+	for i := 0; i < 2; i++ {
+		if err := s.InsertLogs(ctx, []otlp.LogRow{{TenantID: "t1", Timestamp: now, Body: "hi", RetentionDays: 7}}, "logs:x"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertEntrySpans(ctx, []presample.EntrySpan{{TenantID: "t1", Timestamp: now, ServiceName: "checkout", SpanName: "GET /cart", DurationNs: 1500, IsError: 1}}, "entry:x"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertEdges(ctx, []presample.Edge{{TenantID: "t1", Timestamp: now, ParentService: "frontend", ChildService: "checkout", DurationNs: 1500}}, "edges:x"); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	count := func(q string) uint64 {

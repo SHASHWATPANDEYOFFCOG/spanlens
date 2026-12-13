@@ -132,13 +132,17 @@ func InsertStatement(table string, cols []string) string {
 
 // insert sends n rows as one block. insert_deduplication_token makes a
 // retried insert of the same batch a no-op on the server (the tables need
-// non_replicated_deduplication_window > 0, set by migration 00002).
+// non_replicated_deduplication_window > 0, set by migrations 00002 and
+// 00003). deduplicate_blocks_in_dependent_materialized_views extends that
+// check to the blocks the materialized views write, so a retry does not
+// double count red_1m or service_edges_1m.
 func (s *Store) insert(ctx context.Context, table string, cols []string, n int, row func(int) []any, token string) error {
 	if n == 0 {
 		return nil
 	}
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
-		"insert_deduplication_token": token,
+		"insert_deduplication_token":                         token,
+		"deduplicate_blocks_in_dependent_materialized_views": 1,
 	}))
 	b, err := s.conn.PrepareBatch(ctx, InsertStatement(table, cols))
 	if err != nil {
