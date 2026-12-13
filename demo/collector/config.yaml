@@ -1,12 +1,13 @@
 # Local OpenTelemetry Collector for the demo shop (Collector Contrib 0.167.0).
 #
-# Week 1: receives OTLP from the three demo services and writes the spans to
-# a JSON-lines file plus a one-line summary on stdout, so you can check that
-# every service exports. From phase 2 an otlphttp exporter will forward the
-# same data to Spanlens ingest.
+# Receives OTLP from the three demo services, writes the spans to a
+# JSON-lines file (so check_traces.py can verify every service exports) and
+# forwards traces and logs to Spanlens ingest over OTLP/HTTP.
 #
-# Run:  otelcol-contrib --config demo/collector/config.yaml
+# Run:  SPANLENS_INGEST_KEY=sl_ingest_... otelcol-contrib --config demo/collector/config.yaml
 # Output file: $DEMO_COLLECTOR_OUT (default ./demo/collector/out/traces.jsonl)
+# Without SPANLENS_INGEST_KEY ingest answers 401 and the Collector logs the
+# rejected exports; the span file is still written.
 
 extensions:
   health_check:
@@ -37,6 +38,18 @@ exporters:
     rotation:
       max_megabytes: 64
       max_backups: 2
+  otlphttp/spanlens:
+    endpoint: ${env:SPANLENS_INGEST_ENDPOINT:-http://127.0.0.1:14318}
+    headers:
+      Authorization: "Bearer ${env:SPANLENS_INGEST_KEY:-missing}"
+    compression: gzip
+    # 429 and 503 from ingest carry Retry-After; the exporter backs off.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 120s
+    sending_queue:
+      enabled: true
+      queue_size: 1000
 
 service:
   extensions: [health_check]
@@ -44,7 +57,11 @@ service:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [debug, file]
+      exporters: [debug, file, otlphttp/spanlens]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/spanlens]
   telemetry:
     logs:
       level: info

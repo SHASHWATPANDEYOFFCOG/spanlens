@@ -1,6 +1,7 @@
 """Checks the demo Collector's span file and prints a summary.
 
     python demo/collector/check_traces.py demo/collector/out/traces.jsonl
+    python demo/collector/check_traces.py --count-spans <file>   # prints only the number of spans
 
 Passes (exit 0) when every demo service exported spans and at least one
 trace crosses all three services, which proves W3C trace context propagates
@@ -60,4 +61,9 @@ def main(path):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "demo/collector/out/traces.jsonl"))
+    args = sys.argv[1:]
+    if args and args[0] == "--count-spans":
+        # Used by CI to compare what the shop sent with what ClickHouse stored.
+        print(len(load(args[1] if len(args) > 1 else "demo/collector/out/traces.jsonl")))
+        sys.exit(0)
+    sys.exit(main(args[0] if args else "demo/collector/out/traces.jsonl"))
