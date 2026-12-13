@@ -52,7 +52,15 @@ func TestIngestKeyResolver(t *testing.T) {
 		t.Fatalf("cached lookup: calls=%d err=%v", calls, err)
 	}
 
-	for _, h := range []string{"", "Basic x", "Bearer " + query.Plaintext, "Bearer sl_ingest_zz", "Bearer " + ingest.Plaintext[:len(ingest.Plaintext)-1] + "0"} {
+	// A wrong secret with the right prefix: change the last character to one
+	// it is not (a fixed "0" would equal the real key whenever it ends in 0).
+	last := ingest.Plaintext[len(ingest.Plaintext)-1:]
+	wrongLast := "0"
+	if last == "0" {
+		wrongLast = "1"
+	}
+	tampered := ingest.Plaintext[:len(ingest.Plaintext)-1] + wrongLast
+	for _, h := range []string{"", "Basic x", "Bearer " + query.Plaintext, "Bearer sl_ingest_zz", "Bearer " + tampered} {
 		if _, err := r.Resolve(ctx, h); !errors.Is(err, ErrBadIngestKey) {
 			t.Errorf("%q: err = %v", h, err)
 		}
