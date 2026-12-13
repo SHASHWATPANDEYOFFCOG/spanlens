@@ -1,0 +1,52 @@
+# Local OpenTelemetry Collector for the demo shop (Collector Contrib 0.167.0).
+#
+# Week 1: receives OTLP from the three demo services and writes the spans to
+# a JSON-lines file plus a one-line summary on stdout, so you can check that
+# every service exports. From phase 2 an otlphttp exporter will forward the
+# same data to Spanlens ingest.
+#
+# Run:  otelcol-contrib --config demo/collector/config.yaml
+# Output file: $DEMO_COLLECTOR_OUT (default ./demo/collector/out/traces.jsonl)
+
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: ${env:DEMO_COLLECTOR_GRPC:-127.0.0.1:4317}
+      http:
+        endpoint: ${env:DEMO_COLLECTOR_HTTP:-127.0.0.1:4318}
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+    spike_limit_mib: 64
+  batch: {}
+
+exporters:
+  debug:
+    verbosity: basic
+  file:
+    path: ${env:DEMO_COLLECTOR_OUT:-./demo/collector/out/traces.jsonl}
+    format: json
+    # Bounded: a long-running demo keeps at most about 3 x 64 MiB on disk.
+    rotation:
+      max_megabytes: 64
+      max_backups: 2
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug, file]
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      level: none
