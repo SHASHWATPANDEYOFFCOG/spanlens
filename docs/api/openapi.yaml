@@ -1,0 +1,601 @@
+openapi: 3.1.0
+info:
+  title: Spanlens query and control API
+  version: 1.0.0
+  description: |
+    JSON API used by the Spanlens web app. Telemetry ingest is plain OTLP
+    (gRPC :4317, HTTP :4318) and is not described here.
+
+    Conventions:
+    - Every telemetry query needs a time range. `start` and `end` are RFC 3339
+      timestamps; when both are missing the last `QUERY_DEFAULT_RANGE_HOURS`
+      (24 h) is used. Ranges longer than `QUERY_MAX_RANGE_HOURS` (7 days) are
+      rejected with 400.
+    - Results are always scoped to the caller's tenant.
+    - Queries run with `max_execution_time`, `max_rows_to_read` and
+      `max_result_rows`. When a limit trips the API answers 422
+      (`/problems/query-limit`) with a hint to narrow the time range or add
+      filters.
+    - Errors are RFC 9457 `application/problem+json`.
+    - List endpoints paginate with an opaque `cursor`; pass `next_cursor`
+      from the previous page. A missing `next_cursor` means the last page.
+    - IDs are lowercase hex: 32 characters for traces, 16 for spans.
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: A 15-minute access token from /auth/login or /auth/refresh, or a query API key (`sl_query_...`).
+
+  parameters:
+    Start:
+      name: start
+      in: query
+      schema: { type: string, format: date-time }
+    End:
+      name: end
+      in: query
+      schema: { type: string, format: date-time }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    TraceID:
+      name: trace_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+    Service:
+      name: service
+      in: path
+      required: true
+      schema: { type: string, maxLength: 256 }
+    RuleID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: Invalid parameters (per-field errors in `errors`).
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Unauthorized:
+      description: Missing or invalid credentials.
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Forbidden:
+      description: The caller's role is too low.
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    NotFound:
+      description: Not found in this tenant.
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    QueryLimit:
+      description: The query hit a resource limit. Narrow the time range or add filters.
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Unavailable:
+      description: A storage backend is unreachable; retry later.
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, example: /problems/query-limit }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        request_id: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+    TraceSummary:
+      type: object
+      required: [trace_id, start, duration_ms, span_count, error, services]
+      properties:
+        trace_id: { type: string }
+        root_service: { type: string, description: Empty when the root span was not received. }
+        root_operation: { type: string }
+        start: { type: string, format: date-time }
+        duration_ms: { type: number }
+        span_count: { type: integer }
+        error: { type: boolean }
+        services: { type: array, items: { type: string } }
+        sample_weight: { type: number, description: "1 / probability the trace was kept; 1 for error and slow keeps." }
+
+    TraceSearchResponse:
+      type: object
+      required: [traces]
+      properties:
+        traces: { type: array, items: { $ref: "#/components/schemas/TraceSummary" } }
+        next_cursor: { type: string }
+
+    SpanEvent:
+      type: object
+      properties:
+        time: { type: string, format: date-time }
+        name: { type: string }
+        attributes: { type: object, additionalProperties: { type: string } }
+
+    Span:
+      type: object
+      required: [span_id, service_name, span_name, start, duration_ms, depth]
+      properties:
+        span_id: { type: string }
+        parent_span_id: { type: string }
+        service_name: { type: string }
+        span_name: { type: string }
+        span_kind: { type: string, enum: [unspecified, internal, server, client, producer, consumer] }
+        status_code: { type: string, enum: [unset, ok, error] }
+        status_message: { type: string }
+        start: { type: string, format: date-time, description: Display start, after any skew adjustment. }
+        duration_ms: { type: number }
+        offset_ms: { type: number, description: Display start relative to the trace start. }
+        depth: { type: integer }
+        orphan: { type: boolean, description: The parent span was not received; attached to the synthetic root. }
+        skew_adjusted_ms: { type: number, description: "Non-zero when the span's subtree was shifted to start inside its parent (clock skew between services)." }
+        self_time_ms: { type: number, description: Time on the critical path not covered by children. }
+        on_critical_path: { type: boolean }
+        resource_attributes: { type: object, additionalProperties: { type: string } }
+        attributes: { type: object, additionalProperties: { type: string } }
+        events: { type: array, items: { $ref: "#/components/schemas/SpanEvent" } }
+
+    Trace:
+      type: object
+      required: [trace_id, start, duration_ms, spans, critical_path]
+      properties:
+        trace_id: { type: string }
+        start: { type: string, format: date-time }
+        duration_ms: { type: number }
+        services: { type: array, items: { type: string } }
+        error: { type: boolean }
+        sample_weight: { type: number }
+        spans:
+          type: array
+          description: Depth-first order (parents before children, siblings by start time), ready to render as a waterfall.
+          items: { $ref: "#/components/schemas/Span" }
+        critical_path: { type: array, items: { type: string }, description: Span IDs on the critical path, root first. }
+        warnings:
+          type: array
+          items: { type: string }
+          description: Human-readable notes, for example missing parents, skew adjustments, or a truncated trace.
+        truncated: { type: boolean, description: More than 10,000 spans; only the first 10,000 by start time are returned. }
+
+    LogRecord:
+      type: object
+      required: [timestamp, severity_text, service_name, body]
+      properties:
+        timestamp: { type: string, format: date-time }
+        trace_id: { type: string }
+        span_id: { type: string }
+        severity_text: { type: string }
+        severity_number: { type: integer }
+        service_name: { type: string }
+        body: { type: string }
+        resource_attributes: { type: object, additionalProperties: { type: string } }
+        attributes: { type: object, additionalProperties: { type: string } }
+
+    LogSearchResponse:
+      type: object
+      required: [logs]
+      properties:
+        logs: { type: array, items: { $ref: "#/components/schemas/LogRecord" } }
+        next_cursor: { type: string }
+
+    LogHistogram:
+      type: object
+      required: [step_seconds, buckets]
+      properties:
+        step_seconds: { type: integer }
+        buckets:
+          type: array
+          items:
+            type: object
+            properties:
+              time: { type: string, format: date-time }
+              counts: { type: object, additionalProperties: { type: integer }, description: Count per severity text. }
+
+    ServiceSummary:
+      type: object
+      required: [service_name, calls, errors, error_rate]
+      properties:
+        service_name: { type: string }
+        calls: { type: integer, description: Entry spans in range, before sampling. }
+        errors: { type: integer }
+        error_rate: { type: number }
+        rate_per_sec: { type: number }
+        p50_ms: { type: number }
+        p95_ms: { type: number }
+        p99_ms: { type: number }
+
+    Operation:
+      type: object
+      properties:
+        span_name: { type: string }
+        calls: { type: integer }
+        errors: { type: integer }
+        p95_ms: { type: number }
+
+    REDSeries:
+      type: object
+      required: [step_seconds, points]
+      properties:
+        step_seconds: { type: integer }
+        points:
+          type: array
+          items:
+            type: object
+            properties:
+              time: { type: string, format: date-time }
+              rate_per_sec: { type: number }
+              error_rate: { type: number }
+              p50_ms: { type: number }
+              p95_ms: { type: number }
+              p99_ms: { type: number }
+
+    ServiceMap:
+      type: object
+      required: [nodes, edges]
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            properties:
+              service_name: { type: string }
+              calls: { type: integer }
+              error_rate: { type: number }
+              p95_ms: { type: number }
+        edges:
+          type: array
+          items:
+            type: object
+            properties:
+              parent_service: { type: string }
+              child_service: { type: string }
+              calls: { type: integer }
+              errors: { type: integer }
+              error_rate: { type: number }
+              p95_ms: { type: number }
+
+    OnboardingStatus:
+      type: object
+      required: [received]
+      properties:
+        received: { type: boolean, description: At least one span or log stored in the last 24 hours. }
+        last_span_at: { type: string, format: date-time }
+        spans_last_hour: { type: integer }
+        services: { type: array, items: { type: string } }
+
+    AlertRuleInput:
+      type: object
+      required: [name, kind, service, comparator, threshold, window_s, for_s, severity, webhook_url]
+      properties:
+        name: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [error_rate, p95_latency, log_match_count] }
+        service: { type: string }
+        span_name: { type: string, description: Optional; empty means every entry operation of the service. }
+        log_query: { type: string, description: Required for log_match_count; token match on the log body. }
+        comparator: { type: string, enum: [gt, lt] }
+        threshold: { type: number, description: "error_rate: 0-1; p95_latency: milliseconds; log_match_count: count per window." }
+        window_s: { type: integer, minimum: 60, maximum: 86400 }
+        for_s: { type: integer, minimum: 0, maximum: 86400 }
+        severity: { type: string, enum: [info, warning, critical] }
+        webhook_url: { type: string, format: uri, description: "https only (http allowed only with ALLOW_PRIVATE_WEBHOOKS); private addresses are refused." }
+        enabled: { type: boolean, default: true }
+
+    AlertRule:
+      allOf:
+        - $ref: "#/components/schemas/AlertRuleInput"
+        - type: object
+          required: [id, state, created_at]
+          properties:
+            id: { type: string, format: uuid }
+            state: { type: string, enum: [ok, pending, firing] }
+            state_since: { type: string, format: date-time }
+            last_value: { type: number }
+            last_evaluated_at: { type: string, format: date-time }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    AlertRuleCreated:
+      allOf:
+        - $ref: "#/components/schemas/AlertRule"
+        - type: object
+          required: [webhook_secret]
+          properties:
+            webhook_secret:
+              type: string
+              description: Standard Webhooks signing secret (`whsec_...`). Returned once, on creation only.
+
+    AlertEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        rule_id: { type: string, format: uuid }
+        rule_name: { type: string }
+        from_state: { type: string }
+        to_state: { type: string }
+        value: { type: number }
+        example_trace_ids: { type: array, items: { type: string } }
+        at: { type: string, format: date-time }
+        delivery: { type: string, enum: [pending, delivered, failed], description: Webhook delivery outcome. }
+
+    AlertPreview:
+      type: object
+      properties:
+        value: { type: number }
+        breaching: { type: boolean }
+        example_trace_ids: { type: array, items: { type: string } }
+        payload: { type: object, description: The webhook body that would be sent. }
+
+    RetentionSettings:
+      type: object
+      required: [traces_days, logs_days]
+      properties:
+        traces_days: { type: integer, minimum: 1, maximum: 90 }
+        logs_days: { type: integer, minimum: 1, maximum: 90 }
+
+    SamplingSettings:
+      type: object
+      required: [base_rate, slow_threshold_ms, decision_wait_ms]
+      properties:
+        keep_errors: { type: boolean, readOnly: true, description: Always true in v1. }
+        base_rate: { type: number, minimum: 0, maximum: 1 }
+        slow_threshold_ms:
+          type: object
+          additionalProperties: { type: integer, minimum: 1 }
+          description: Per-service thresholds for entry spans; "*" applies to every other service.
+        decision_wait_ms: { type: integer, minimum: 1000, maximum: 120000 }
+        updated_at: { type: string, format: date-time, readOnly: true }
+
+    QuotaSettings:
+      type: object
+      properties:
+        spans_per_sec: { type: integer }
+        logs_per_sec: { type: integer }
+        max_payload_bytes: { type: integer }
+
+paths:
+  /onboarding/status:
+    get:
+      summary: Whether this tenant has sent telemetry yet (first-span indicator)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OnboardingStatus" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /services:
+    get:
+      summary: Services seen in range with a RED summary (from pre-sampling entry spans)
+      parameters: [{ $ref: "#/components/parameters/Start" }, { $ref: "#/components/parameters/End" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { services: { type: array, items: { $ref: "#/components/schemas/ServiceSummary" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /services/{service}/operations:
+    get:
+      summary: Entry span names for a service
+      parameters: [{ $ref: "#/components/parameters/Service" }, { $ref: "#/components/parameters/Start" }, { $ref: "#/components/parameters/End" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { operations: { type: array, items: { $ref: "#/components/schemas/Operation" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /traces:
+    get:
+      summary: Trace search (two-phase)
+      description: |
+        Phase 1 finds up to `limit` trace IDs whose spans match every filter,
+        newest first. Phase 2 loads summaries for only those traces. Attribute
+        filters use `attr.<key>=<value>` with keys matching
+        `^[A-Za-z0-9_.\-]{1,128}$`; at most 5 attribute filters.
+      parameters:
+        - { name: service, in: query, schema: { type: string } }
+        - { name: operation, in: query, schema: { type: string } }
+        - { name: min_duration_ms, in: query, schema: { type: number, minimum: 0 } }
+        - { name: max_duration_ms, in: query, schema: { type: number, minimum: 0 } }
+        - { name: status, in: query, schema: { type: string, enum: [error, ok, unset] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { $ref: "#/components/parameters/Start" }
+        - { $ref: "#/components/parameters/End" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/TraceSearchResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /traces/{trace_id}:
+    get:
+      summary: Full trace with tree, skew adjustments and critical path
+      parameters: [{ $ref: "#/components/parameters/TraceID" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Trace" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /traces/{trace_id}/logs:
+    get:
+      summary: Logs carrying this trace ID (time-bounded by the trace)
+      parameters: [{ $ref: "#/components/parameters/TraceID" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LogSearchResponse" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /logs:
+    get:
+      summary: Log search
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 200 }, description: "Tokens that must all appear in the body (case-insensitive)." }
+        - { name: service, in: query, schema: { type: string } }
+        - { name: severity_gte, in: query, schema: { type: integer, minimum: 1, maximum: 24 } }
+        - { name: trace_id, in: query, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { $ref: "#/components/parameters/Start" }
+        - { $ref: "#/components/parameters/End" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LogSearchResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /logs/histogram:
+    get:
+      summary: Log counts over time by severity, same filters as /logs
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: service, in: query, schema: { type: string } }
+        - { name: severity_gte, in: query, schema: { type: integer } }
+        - { $ref: "#/components/parameters/Start" }
+        - { $ref: "#/components/parameters/End" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LogHistogram" } } } }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /logs/tail:
+    get:
+      summary: Live tail (Server-Sent Events)
+      description: |
+        Streams `event: log` messages (data is a LogRecord) for logs whose
+        timestamp is newer than the last one sent, polling every 2 s. At most
+        200 logs per second are sent; when more arrive the stream jumps to the
+        present and sends `event: dropped` with `skipped_until`. `event: error`
+        reports a failed poll (the stream keeps trying); `event: end` closes
+        the stream after 15 minutes. A `: ping` comment is sent every 15 s.
+        One open stream per user or API key per API instance. Logs that
+        arrive late with older timestamps are found by search, not by tail.
+      parameters:
+        - { name: service, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+        "429": { description: Too many open tail streams. }
+
+  /metrics/red:
+    get:
+      summary: Rate, error rate and latency percentiles for a service or operation
+      parameters:
+        - { name: service, in: query, required: true, schema: { type: string } }
+        - { name: operation, in: query, schema: { type: string } }
+        - { name: step, in: query, schema: { type: integer, minimum: 60, default: 60 }, description: Seconds; raised automatically so at most 500 points are returned. }
+        - { $ref: "#/components/parameters/Start" }
+        - { $ref: "#/components/parameters/End" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/REDSeries" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /service-map:
+    get:
+      summary: Services and the calls between them
+      parameters: [{ $ref: "#/components/parameters/Start" }, { $ref: "#/components/parameters/End" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceMap" } } } }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /alert-rules:
+    get:
+      summary: List alert rules with their current state
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/AlertRule" } } } } } }
+    post:
+      summary: Create an alert rule (developer)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRuleInput" } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRuleCreated" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /alert-rules/{id}:
+    get:
+      parameters: [{ $ref: "#/components/parameters/RuleID" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRule" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      summary: Update an alert rule (developer); fields omitted stay unchanged
+      parameters: [{ $ref: "#/components/parameters/RuleID" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRuleInput" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRule" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      parameters: [{ $ref: "#/components/parameters/RuleID" }]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /alert-rules/{id}/test:
+    post:
+      summary: Evaluate a rule now and preview its notification (nothing is sent)
+      parameters: [{ $ref: "#/components/parameters/RuleID" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AlertPreview" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/QueryLimit" }
+
+  /alert-events:
+    get:
+      summary: Alert state transitions, newest first
+      parameters:
+        - { name: rule_id, in: query, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { events: { type: array, items: { $ref: "#/components/schemas/AlertEvent" } }, next_cursor: { type: string } } }
+
+  /settings/retention:
+    get:
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionSettings" } } } } }
+    put:
+      summary: Change retention (admin). Applies to data received after the change.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionSettings" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionSettings" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /settings/sampling:
+    get:
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SamplingSettings" } } } } }
+    put:
+      summary: Change the sampling policy (admin). Processors pick it up within SAMPLING_POLICY_REFRESH.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SamplingSettings" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SamplingSettings" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /settings/quotas:
+    get:
+      summary: Ingest quotas (read-only in v1)
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/QuotaSettings" } } } } }
