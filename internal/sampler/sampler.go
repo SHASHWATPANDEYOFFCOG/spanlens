@@ -53,8 +53,12 @@ const (
 	ReasonDropped       Reason = "dropped"
 )
 
-// Ref is held while a record's spans are buffered (see offsets.Ref).
-type Ref interface{ Release() }
+// Ref is held while a record's spans are buffered (see offsets.Ref). Hold
+// lets the caller pass the same refs on to the writer.
+type Ref interface {
+	Hold()
+	Release()
+}
 
 // PartitionID identifies where a trace's records came from, so a revoked
 // partition's traces can be decided and flushed before offsets move.

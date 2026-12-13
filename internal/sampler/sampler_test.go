@@ -12,6 +12,7 @@ import (
 
 type ref struct{ released int }
 
+func (r *ref) Hold()    {}
 func (r *ref) Release() { r.released++ }
 
 var t0 = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)

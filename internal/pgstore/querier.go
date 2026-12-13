@@ -29,17 +29,22 @@ type Querier interface {
 	GetMembershipBySlug(ctx context.Context, arg GetMembershipBySlugParams) (GetMembershipBySlugRow, error)
 	// Row lock so two concurrent refreshes with the same token cannot both win.
 	GetRefreshTokenForUpdate(ctx context.Context, tokenHash []byte) (RefreshToken, error)
+	GetSamplingPolicy(ctx context.Context, tenantID uuid.UUID) (SamplingPolicy, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) error
 	// Never returns key_hash: the API has no reason to send it anywhere.
 	ListAPIKeys(ctx context.Context, tenantID uuid.UUID) ([]ListAPIKeysRow, error)
+	// The processor loads every tenant's policy every POLICY_REFRESH; the table
+	// has one small row per tenant that changed its defaults.
+	ListSamplingPolicies(ctx context.Context) ([]ListSamplingPoliciesRow, error)
 	MarkRefreshTokenUsed(ctx context.Context, id uuid.UUID) error
 	// Scoped by tenant so one tenant can never revoke another tenant's key.
 	RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (RevokeAPIKeyRow, error)
 	RevokeRefreshFamily(ctx context.Context, familyID uuid.UUID) error
 	// Updated at most once a minute per key to avoid a write on every request.
 	TouchAPIKey(ctx context.Context, id uuid.UUID) error
+	UpsertSamplingPolicy(ctx context.Context, arg UpsertSamplingPolicyParams) (SamplingPolicy, error)
 }
 
 var _ Querier = (*Queries)(nil)
