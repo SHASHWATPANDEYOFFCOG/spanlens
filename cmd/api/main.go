@@ -12,6 +12,7 @@ import (
 
 	"spanlens/internal/apiserver"
 	"spanlens/internal/auth"
+	"spanlens/internal/chstore"
 	"spanlens/internal/config"
 	"spanlens/internal/httpx"
 	"spanlens/internal/pgstore"
@@ -42,7 +43,20 @@ func run() error {
 	}
 	defer store.Close()
 
-	srv, err := apiserver.New(cfg, store, log, telemetry.NewRegistry(), auth.DefaultArgon2)
+	ch, err := chstore.Open(ctx, cfg.ClickHouseDSN)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ch.Close() }()
+	reader := chstore.NewReader(ch, chstore.Limits{
+		MaxExecution:  cfg.QueryMaxExecution,
+		MaxRowsToRead: cfg.QueryMaxRowsToRead,
+	})
+
+	srv, err := apiserver.New(cfg, store, struct {
+		*chstore.Reader
+		*chstore.Store
+	}{reader, ch}, log, telemetry.NewRegistry(), auth.DefaultArgon2)
 	if err != nil {
 		return err
 	}

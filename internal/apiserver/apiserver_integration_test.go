@@ -4,6 +4,7 @@ package apiserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"spanlens/internal/auth"
 	"spanlens/internal/config"
 	"spanlens/internal/pgstore"
+	"spanlens/internal/query"
 	"spanlens/internal/telemetry"
 	"spanlens/internal/testutil"
 )
@@ -40,7 +42,7 @@ func newServer(t *testing.T) *httptest.Server {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cheap := auth.Argon2Params{MemoryKiB: 1024, Iterations: 1, Parallelism: 1, SaltLen: 16, KeyLen: 32}
-	srv, err := New(cfg, store, log, telemetry.NewRegistry(), cheap)
+	srv, err := New(cfg, store, noTelemetry{}, log, telemetry.NewRegistry(), cheap)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,3 +258,9 @@ func TestUnauthenticatedRequestsGetProblemJSON(t *testing.T) {
 		t.Fatalf("status=%d ct=%q body=%v", resp.StatusCode, resp.Header.Get("Content-Type"), p)
 	}
 }
+
+// noTelemetry stands in for ClickHouse in tests that only exercise the
+// control plane. Calling any query method panics, which fails the test loudly.
+type noTelemetry struct{ query.Store }
+
+func (noTelemetry) Ping(context.Context) error { return nil }
