@@ -1,0 +1,109 @@
+[
+  {
+    "tenant_id": "tenant",
+    "timestamp": "2026-12-13T15:30:45.015128Z",
+    "trace_id": "525cde37e1578fd2f21c335752a6e148",
+    "span_id": "baeb74142c49ff5b",
+    "parent_span_id": "dc4671de07acc307",
+    "service_name": "checkout",
+    "span_name": "POST",
+    "span_kind": "client",
+    "duration_ns": 44293200,
+    "status_code": "unset",
+    "status_message": "",
+    "resource_attributes": {
+      "deployment.environment.name": "demo",
+      "service.name": "checkout",
+      "service.version": "0.1.0",
+      "telemetry.sdk.language": "go",
+      "telemetry.sdk.name": "opentelemetry",
+      "telemetry.sdk.version": "1.48.0"
+    },
+    "span_attributes": {
+      "http.request.method": "POST",
+      "http.response.status_code": "200",
+      "network.protocol.version": "1.1",
+      "otel.scope.name": "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp",
+      "otel.scope.version": "0.73.0",
+      "server.address": "127.0.0.1",
+      "server.port": "9003",
+      "url.full": "http://127.0.0.1:9003/reserve"
+    },
+    "events": null,
+    "sample_weight": 1,
+    "retention_days": 7
+  },
+  {
+    "tenant_id": "tenant",
+    "timestamp": "2026-12-13T15:30:45.015128Z",
+    "trace_id": "525cde37e1578fd2f21c335752a6e148",
+    "span_id": "dc4671de07acc307",
+    "parent_span_id": "",
+    "service_name": "checkout",
+    "span_name": "POST /checkout",
+    "span_kind": "server",
+    "duration_ns": 121799300,
+    "status_code": "unset",
+    "status_message": "",
+    "resource_attributes": {
+      "deployment.environment.name": "demo",
+      "service.name": "checkout",
+      "service.version": "0.1.0",
+      "telemetry.sdk.language": "go",
+      "telemetry.sdk.name": "opentelemetry",
+      "telemetry.sdk.version": "1.48.0"
+    },
+    "span_attributes": {
+      "app.order.id": "ord_e6afad3d35e5b814",
+      "app.order.items": "2",
+      "app.order.total": "106",
+      "app.user_id": "u320",
+      "client.address": "127.0.0.1",
+      "http.request.body.size": "84",
+      "http.request.method": "POST",
+      "http.response.body.size": "48",
+      "http.response.status_code": "200",
+      "network.peer.address": "127.0.0.1",
+      "network.peer.port": "49409",
+      "network.protocol.version": "1.1",
+      "otel.scope.name": "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp",
+      "otel.scope.version": "0.73.0",
+      "server.address": "127.0.0.1",
+      "server.port": "9002",
+      "url.path": "/checkout",
+      "url.scheme": "http"
+    },
+    "events": null,
+    "sample_weight": 1,
+    "retention_days": 7
+  },
+  {
+    "tenant_id": "tenant",
+    "timestamp": "2026-12-13T15:30:45.0594212Z",
+    "trace_id": "525cde37e1578fd2f21c335752a6e148",
+    "span_id": "4ea33134fb3b6dc6",
+    "parent_span_id": "dc4671de07acc307",
+    "service_name": "checkout",
+    "span_name": "payment.charge",
+    "span_kind": "client",
+    "duration_ns": 77506100,
+    "status_code": "unset",
+    "status_message": "",
+    "resource_attributes": {
+      "deployment.environment.name": "demo",
+      "service.name": "checkout",
+      "service.version": "0.1.0",
+      "telemetry.sdk.language": "go",
+      "telemetry.sdk.name": "opentelemetry",
+      "telemetry.sdk.version": "1.48.0"
+    },
+    "span_attributes": {
+      "app.payment.amount": "106",
+      "otel.scope.name": "spanlens/demo/checkout",
+      "peer.service": "payment-provider"
+    },
+    "events": null,
+    "sample_weight": 1,
+    "retention_days": 7
+  }
+]

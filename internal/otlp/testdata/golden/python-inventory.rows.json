@@ -1,0 +1,105 @@
+[
+  {
+    "tenant_id": "tenant",
+    "timestamp": "2026-12-13T15:30:45.0235307Z",
+    "trace_id": "525cde37e1578fd2f21c335752a6e148",
+    "span_id": "bd576cc36ca93ef9",
+    "parent_span_id": "f0689901fdf9ea50",
+    "service_name": "inventory",
+    "span_name": "inventory.reserve_item",
+    "span_kind": "internal",
+    "duration_ns": 17567200,
+    "status_code": "unset",
+    "status_message": "",
+    "resource_attributes": {
+      "deployment.environment.name": "demo",
+      "service.instance.id": "7ebb4a3a-25cf-4b1e-9ceb-0e6688fa5a79",
+      "service.name": "inventory",
+      "service.version": "0.1.0",
+      "telemetry.sdk.language": "python",
+      "telemetry.sdk.name": "opentelemetry",
+      "telemetry.sdk.version": "1.46.1"
+    },
+    "span_attributes": {
+      "app.qty": "1",
+      "app.sku": "tripod-cf",
+      "otel.scope.name": "spanlens.demo.inventory"
+    },
+    "events": null,
+    "sample_weight": 1,
+    "retention_days": 7
+  },
+  {
+    "tenant_id": "tenant",
+    "timestamp": "2026-12-13T15:30:45.0413301Z",
+    "trace_id": "525cde37e1578fd2f21c335752a6e148",
+    "span_id": "466d45ebb598d0ea",
+    "parent_span_id": "f0689901fdf9ea50",
+    "service_name": "inventory",
+    "span_name": "inventory.reserve_item",
+    "span_kind": "internal",
+    "duration_ns": 15571500,
+    "status_code": "unset",
+    "status_message": "",
+    "resource_attributes": {
+      "deployment.environment.name": "demo",
+      "service.instance.id": "7ebb4a3a-25cf-4b1e-9ceb-0e6688fa5a79",
+      "service.name": "inventory",
+      "service.version": "0.1.0",
+      "telemetry.sdk.language": "python",
+      "telemetry.sdk.name": "opentelemetry",
+      "telemetry.sdk.version": "1.46.1"
+    },
+    "span_attributes": {
+      "app.qty": "2",
+      "app.sku": "lens-35mm",
+      "otel.scope.name": "spanlens.demo.inventory"
+    },
+    "events": null,
+    "sample_weight": 1,
+    "retention_days": 7
+  },
+  {
+    "tenant_id": "tenant",
+    "timestamp": "2026-12-13T15:30:45.0192975Z",
+    "trace_id": "525cde37e1578fd2f21c335752a6e148",
+    "span_id": "f0689901fdf9ea50",
+    "parent_span_id": "baeb74142c49ff5b",
+    "service_name": "inventory",
+    "span_name": "POST /reserve",
+    "span_kind": "server",
+    "duration_ns": 39730900,
+    "status_code": "unset",
+    "status_message": "",
+    "resource_attributes": {
+      "deployment.environment.name": "demo",
+      "service.instance.id": "7ebb4a3a-25cf-4b1e-9ceb-0e6688fa5a79",
+      "service.name": "inventory",
+      "service.version": "0.1.0",
+      "telemetry.sdk.language": "python",
+      "telemetry.sdk.name": "opentelemetry",
+      "telemetry.sdk.version": "1.46.1"
+    },
+    "span_attributes": {
+      "app.reserve.items": "2",
+      "http.flavor": "1.1",
+      "http.host": "127.0.0.1:9003",
+      "http.method": "POST",
+      "http.route": "/reserve",
+      "http.scheme": "http",
+      "http.server_name": "127.0.0.1:9003",
+      "http.status_code": "200",
+      "http.target": "/reserve",
+      "http.url": "http://127.0.0.1:9003/reserve",
+      "http.user_agent": "Go-http-client/1.1",
+      "net.host.port": "9003",
+      "net.peer.ip": "127.0.0.1",
+      "net.peer.port": "49410",
+      "otel.scope.name": "opentelemetry.instrumentation.fastapi",
+      "otel.scope.version": "0.67b1"
+    },
+    "events": null,
+    "sample_weight": 1,
+    "retention_days": 7
+  }
+]
