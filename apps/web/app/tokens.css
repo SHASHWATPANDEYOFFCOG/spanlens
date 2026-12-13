@@ -1,0 +1,182 @@
+/*
+ * Spanlens design tokens: the one place colours, type scale, spacing, radii,
+ * shadows, motion and z-index are defined. Components use these through
+ * Tailwind utilities (bg-background, text-sm, rounded-md, ...) or var(--x).
+ *
+ * lib/tokens.ts mirrors the few values JavaScript needs (service palette,
+ * motion durations); lib/tokens.test.ts fails if the two drift apart.
+ *
+ * Colour contrast was checked with WCAG 2.2 formulas: every text colour is at
+ * least 4.5:1 (AA) on background, surface and elevated surfaces in both
+ * themes; every service colour is at least 3:1 (non-text graphics) on the
+ * theme background.
+ *
+ * Semantic colour names follow shadcn/ui (background, foreground, primary,
+ * muted, border, ring, ...) so its components work unchanged.
+ */
+
+@custom-variant dark (&:is(.dark *));
+
+/* ---------- Scale tokens (theme independent) ---------- */
+@theme {
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+
+  /* Data-dense type scale (px). */
+  --text-xs: 11px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12px;
+  --text-sm--line-height: 16px;
+  --text-base: 13px;
+  --text-base--line-height: 20px;
+  --text-md: 15px;
+  --text-md--line-height: 22px;
+  --text-lg: 18px;
+  --text-lg--line-height: 24px;
+  --text-xl: 22px;
+  --text-xl--line-height: 28px;
+
+  /* 4 px spacing: p-1 = 4px, p-2 = 8px, p-3 = 12px, p-4 = 16px ... */
+  --spacing: 4px;
+
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.12);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.16);
+  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.24);
+
+  /* Motion: only for state changes (expand, select, drawer, live-tail). */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 100ms;
+  --duration-base: 160ms;
+}
+
+:root {
+  --radius: 6px;
+
+  /* Layers, lowest to highest. */
+  --z-sticky: 10;
+  --z-dropdown: 30;
+  --z-drawer: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+  --z-tooltip: 70;
+}
+
+/* ---------- Light theme ---------- */
+:root {
+  --background: #ffffff;
+  --surface: #f6f7f9;
+  --elevated: #ffffff;
+  --foreground: #14171c;
+  --foreground-secondary: #454d58;
+  --muted-foreground: #5d6570;
+  --border: #d6dae0;
+  --input: #c9ced6;
+  --ring: #0a5fc2;
+
+  --primary: #0a5fc2;
+  --primary-foreground: #ffffff;
+  --secondary: #eef0f3;
+  --secondary-foreground: #14171c;
+  --muted: #eef0f3;
+  --accent: #e8eef7;
+  --accent-foreground: #14171c;
+  --card: #ffffff;
+  --card-foreground: #14171c;
+  --popover: #ffffff;
+  --popover-foreground: #14171c;
+
+  --success: #1a7f37;
+  --warning: #8a5a00;
+  --destructive: #c4232c;
+  --info: #0969da;
+
+  /* Okabe-Ito hues, darkened where needed to reach 3:1 on white. */
+  --service-0: #bf8400;
+  --service-1: #4897c4;
+  --service-2: #009e73;
+  --service-3: #9a922a;
+  --service-4: #0072b2;
+  --service-5: #d55e00;
+  --service-6: #c675a2;
+  --service-7: #8e8e8e;
+}
+
+/* ---------- Dark theme (default; set on <html>) ---------- */
+.dark {
+  --background: #0b0d10;
+  --surface: #12151a;
+  --elevated: #181c22;
+  --foreground: #e6e8eb;
+  --foreground-secondary: #a8afb9;
+  --muted-foreground: #8a929e;
+  --border: #262b33;
+  --input: #323842;
+  --ring: #4ea8ff;
+
+  --primary: #4ea8ff;
+  --primary-foreground: #0b0d10;
+  --secondary: #1d2229;
+  --secondary-foreground: #e6e8eb;
+  --muted: #1d2229;
+  --accent: #1f2731;
+  --accent-foreground: #e6e8eb;
+  --card: #12151a;
+  --card-foreground: #e6e8eb;
+  --popover: #181c22;
+  --popover-foreground: #e6e8eb;
+
+  --success: #3fb950;
+  --warning: #d29922;
+  --destructive: #f47067;
+  --info: #58a6ff;
+
+  /* Okabe-Ito, unchanged (all at least 3.7:1 on the dark background). */
+  --service-0: #e69f00;
+  --service-1: #56b4e9;
+  --service-2: #009e73;
+  --service-3: #f0e442;
+  --service-4: #0072b2;
+  --service-5: #d55e00;
+  --service-6: #cc79a7;
+  --service-7: #999999;
+}
+
+/* Expose the semantic colours as Tailwind utilities (bg-surface, text-success ...). */
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-foreground: var(--foreground);
+  --color-foreground-secondary: var(--foreground-secondary);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
+  --color-info: var(--info);
+  --color-service-0: var(--service-0);
+  --color-service-1: var(--service-1);
+  --color-service-2: var(--service-2);
+  --color-service-3: var(--service-3);
+  --color-service-4: var(--service-4);
+  --color-service-5: var(--service-5);
+  --color-service-6: var(--service-6);
+  --color-service-7: var(--service-7);
+}
