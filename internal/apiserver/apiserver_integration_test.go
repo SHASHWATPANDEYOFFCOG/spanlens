@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"spanlens/internal/alerts"
 	"spanlens/internal/auth"
 	"spanlens/internal/config"
 	"spanlens/internal/pgstore"
@@ -39,6 +40,8 @@ func newServer(t *testing.T) *httptest.Server {
 		AllowedOrigins:  []string{origin},
 		SecureCookies:   false,
 		DBQueryTimeout:  5 * time.Second,
+
+		MasterEncryptionKey: bytes.Repeat([]byte("m"), 32),
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cheap := auth.Argon2Params{MemoryKiB: 1024, Iterations: 1, Parallelism: 1, SaltLen: 16, KeyLen: 32}
@@ -261,6 +264,9 @@ func TestUnauthenticatedRequestsGetProblemJSON(t *testing.T) {
 
 // noTelemetry stands in for ClickHouse in tests that only exercise the
 // control plane. Calling any query method panics, which fails the test loudly.
-type noTelemetry struct{ query.Store }
+type noTelemetry struct {
+	query.Store
+	alerts.Source
+}
 
 func (noTelemetry) Ping(context.Context) error { return nil }

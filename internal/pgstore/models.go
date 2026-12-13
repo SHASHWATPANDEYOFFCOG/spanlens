@@ -10,6 +10,47 @@ import (
 	"github.com/google/uuid"
 )
 
+type AlertEvent struct {
+	ID              uuid.UUID
+	RuleID          uuid.UUID
+	TenantID        uuid.UUID
+	FromState       string
+	ToState         string
+	Value           *float64
+	ExampleTraceIds []string
+	At              time.Time
+}
+
+type AlertRule struct {
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	Name             string
+	Kind             string
+	Service          string
+	SpanName         string
+	LogQuery         string
+	Comparator       string
+	Threshold        float64
+	WindowS          int32
+	ForS             int32
+	Severity         string
+	WebhookUrl       string
+	SecretCiphertext []byte
+	Enabled          bool
+	CreatedBy        *uuid.UUID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+type AlertState struct {
+	RuleID          uuid.UUID
+	State           string
+	Since           time.Time
+	ClearSince      *time.Time
+	LastValue       *float64
+	LastEvaluatedAt *time.Time
+}
+
 type ApiKey struct {
 	ID         uuid.UUID
 	TenantID   uuid.UUID
@@ -38,6 +79,20 @@ type Membership struct {
 	UserID    uuid.UUID
 	Role      string
 	CreatedAt time.Time
+}
+
+type NotificationDelivery struct {
+	ID             uuid.UUID
+	EventID        uuid.UUID
+	RuleID         uuid.UUID
+	Payload        []byte
+	Status         string
+	Attempts       int16
+	NextAttemptAt  time.Time
+	LastStatusCode *int32
+	LastError      *string
+	DeliveredAt    *time.Time
+	CreatedAt      time.Time
 }
 
 type Quota struct {

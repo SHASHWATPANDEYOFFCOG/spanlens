@@ -29,6 +29,10 @@ type IngestTenant struct {
 	LogsDays        uint16
 }
 
+// IngestKeyCacheTTL is how long ingest caches a key's tenant, quota and
+// retention; a settings change reaches ingest within this time.
+const IngestKeyCacheTTL = 30 * time.Second
+
 // IngestKeyLookup loads a key and its tenant's limits by prefix.
 type IngestKeyLookup func(ctx context.Context, prefix string) (pgstore.GetIngestKeyRow, error)
 
@@ -55,7 +59,7 @@ const maxCachedKeys = 10_000
 
 // NewIngestKeyResolver caches valid keys for 30 s and invalid ones for 5 s.
 func NewIngestKeyResolver(lookup IngestKeyLookup) *IngestKeyResolver {
-	return &IngestKeyResolver{lookup: lookup, PositiveTTL: 30 * time.Second, NegativeTTL: 5 * time.Second, now: time.Now, cache: map[string]keyEntry{}}
+	return &IngestKeyResolver{lookup: lookup, PositiveTTL: IngestKeyCacheTTL, NegativeTTL: 5 * time.Second, now: time.Now, cache: map[string]keyEntry{}}
 }
 
 // Resolve authenticates an Authorization header value ("Bearer sl_ingest_...").

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -43,6 +44,10 @@ type API struct {
 	AlertEvalInterval    time.Duration
 	MasterEncryptionKey  []byte // encrypts alert webhook secrets; 32 bytes
 	AllowPrivateWebhooks bool   // only for local development
+	AppURL               string // public web app URL, for trace links in alert notifications; optional
+	// SamplingPolicyRefresh mirrors the processor's setting (same variable),
+	// so the settings API can say when a sampling change takes effect.
+	SamplingPolicyRefresh time.Duration
 }
 
 // Ingest holds settings for cmd/ingest.
@@ -210,6 +215,13 @@ func LoadAPI() (API, error) {
 	c.QueryMaxRowsToRead = l.integer("QUERY_MAX_ROWS_TO_READ", 500_000_000, 1000, 1<<62)
 	c.AlertEvalInterval = l.duration("ALERT_EVAL_INTERVAL", 30*time.Second)
 	c.AllowPrivateWebhooks = l.boolean("ALLOW_PRIVATE_WEBHOOKS", false)
+	c.SamplingPolicyRefresh = l.duration("SAMPLING_POLICY_REFRESH", 30*time.Second)
+	c.AppURL = strings.TrimRight(l.str("APP_URL", ""), "/")
+	if c.AppURL != "" {
+		if u, err := url.Parse(c.AppURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			l.errs = append(l.errs, errors.New("APP_URL must be an absolute http or https URL"))
+		}
+	}
 	if raw := l.required("MASTER_ENCRYPTION_KEY"); raw != "" {
 		key, err := decodeKey(raw)
 		switch {

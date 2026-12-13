@@ -62,6 +62,7 @@ func run() error {
 	}
 
 	go cleanupRefreshTokens(ctx, store, log)
+	go srv.Evaluator.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		srv.Health.SetDraining()

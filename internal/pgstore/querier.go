@@ -12,14 +12,19 @@ import (
 
 type Querier interface {
 	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (CreateAPIKeyRow, error)
+	CreateAlertRule(ctx context.Context, arg CreateAlertRuleParams) (AlertRule, error)
+	CreateAlertState(ctx context.Context, ruleID uuid.UUID) error
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) error
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	// Default quota, retention and sampling rows for a new tenant.
 	CreateTenantDefaults(ctx context.Context, tenantID uuid.UUID) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteAlertRule(ctx context.Context, arg DeleteAlertRuleParams) (DeleteAlertRuleRow, error)
 	DeleteExpiredRefreshTokens(ctx context.Context) (int64, error)
 	GetAPIKeyByPrefix(ctx context.Context, prefix string) (ApiKey, error)
+	GetAlertRule(ctx context.Context, arg GetAlertRuleParams) (GetAlertRuleRow, error)
+	GetAlertRuleSecret(ctx context.Context, arg GetAlertRuleSecretParams) (GetAlertRuleSecretRow, error)
 	// The tenant a user lands in when they do not choose one at login.
 	GetFirstMembership(ctx context.Context, userID uuid.UUID) (GetFirstMembershipRow, error)
 	// Everything ingest needs for one key in a single round trip: the hash to
@@ -27,23 +32,53 @@ type Querier interface {
 	GetIngestKey(ctx context.Context, prefix string) (GetIngestKeyRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMembershipBySlug(ctx context.Context, arg GetMembershipBySlugParams) (GetMembershipBySlugRow, error)
+	GetQuota(ctx context.Context, tenantID uuid.UUID) (Quota, error)
 	// Row lock so two concurrent refreshes with the same token cannot both win.
 	GetRefreshTokenForUpdate(ctx context.Context, tokenHash []byte) (RefreshToken, error)
+	GetRetentionPolicy(ctx context.Context, tenantID uuid.UUID) (RetentionPolicy, error)
 	GetSamplingPolicy(ctx context.Context, tenantID uuid.UUID) (SamplingPolicy, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
+	InsertAlertEvent(ctx context.Context, arg InsertAlertEventParams) (uuid.UUID, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) error
+	InsertNotificationDelivery(ctx context.Context, arg InsertNotificationDeliveryParams) error
 	// Never returns key_hash: the API has no reason to send it anywhere.
 	ListAPIKeys(ctx context.Context, tenantID uuid.UUID) ([]ListAPIKeysRow, error)
+	// Newest first. The cursor is the last row's (at, id); rule_id is optional.
+	ListAlertEvents(ctx context.Context, arg ListAlertEventsParams) ([]ListAlertEventsRow, error)
+	// Rules with their current state, for the rules table.
+	ListAlertRules(ctx context.Context, tenantID uuid.UUID) ([]ListAlertRulesRow, error)
+	// Deliveries whose next attempt is due, with what is needed to send them.
+	// Only the evaluator leader sends. If leadership briefly overlaps (the old
+	// leader's connection dropped mid-send), a delivery can go out twice under
+	// the same webhook-id, which receivers deduplicate on.
+	ListDueDeliveries(ctx context.Context, rowLimit int32) ([]ListDueDeliveriesRow, error)
+	// Every tenant's enabled rules, for the evaluator (one instance holds the
+	// leader lock).
+	ListEnabledAlertRules(ctx context.Context) ([]ListEnabledAlertRulesRow, error)
+	ListEventDeliveries(ctx context.Context, eventIds []uuid.UUID) ([]ListEventDeliveriesRow, error)
+	ListMembers(ctx context.Context, tenantID uuid.UUID) ([]ListMembersRow, error)
 	// The processor loads every tenant's policy every POLICY_REFRESH; the table
 	// has one small row per tenant that changed its defaults.
 	ListSamplingPolicies(ctx context.Context) ([]ListSamplingPoliciesRow, error)
+	MarkDeliveryDelivered(ctx context.Context, arg MarkDeliveryDeliveredParams) error
+	MarkDeliveryFailed(ctx context.Context, arg MarkDeliveryFailedParams) error
+	MarkDeliveryRetry(ctx context.Context, arg MarkDeliveryRetryParams) error
 	MarkRefreshTokenUsed(ctx context.Context, id uuid.UUID) error
+	RecordAlertEvaluation(ctx context.Context, arg RecordAlertEvaluationParams) error
+	// After an edit the old state no longer describes the new condition.
+	ResetAlertState(ctx context.Context, ruleID uuid.UUID) error
 	// Scoped by tenant so one tenant can never revoke another tenant's key.
 	RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (RevokeAPIKeyRow, error)
 	RevokeRefreshFamily(ctx context.Context, familyID uuid.UUID) error
+	RotateAlertRuleSecret(ctx context.Context, arg RotateAlertRuleSecretParams) (uuid.UUID, error)
 	// Updated at most once a minute per key to avoid a write on every request.
 	TouchAPIKey(ctx context.Context, id uuid.UUID) error
+	UpdateAlertRule(ctx context.Context, arg UpdateAlertRuleParams) (uuid.UUID, error)
+	UpdateQuota(ctx context.Context, arg UpdateQuotaParams) (Quota, error)
+	// Applies to data written from now on: retention_days is copied into each
+	// ClickHouse row at insert, so rows already stored keep their old TTL.
+	UpdateRetentionPolicy(ctx context.Context, arg UpdateRetentionPolicyParams) (RetentionPolicy, error)
 	UpsertSamplingPolicy(ctx context.Context, arg UpsertSamplingPolicyParams) (SamplingPolicy, error)
 }
 
