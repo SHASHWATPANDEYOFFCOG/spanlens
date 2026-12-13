@@ -136,6 +136,22 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
   return (await res.json()) as T;
 }
 
+/**
+ * Opens a streaming GET (Server-Sent Events) with the in-memory access
+ * token, refreshing once on 401. Returns the open response; read its body
+ * with readSSE from lib/sse.
+ */
+export async function apiStream(path: string, signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<Response> {
+  const init: RequestInit = { method: "GET", headers: { Accept: "text/event-stream" }, signal };
+  let res = await send(path, init, accessToken, fetchImpl);
+  if (res.status === 401) {
+    const s = await refreshSession(fetchImpl);
+    if (s) res = await send(path, init, s.access_token, fetchImpl);
+  }
+  if (!res.ok) throw await parseError(res);
+  return res;
+}
+
 export async function login(email: string, password: string, fetchImpl?: typeof fetch): Promise<Session> {
   const s = await api<Session>("/api/v1/auth/login", { method: "POST", json: { email, password }, fetchImpl });
   setSession(s);

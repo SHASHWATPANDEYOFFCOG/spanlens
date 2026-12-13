@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 
-// API key management is the only signed-in page in week 1. The app shell
-// sends visitors without a session to /login.
+// Services is the health overview and the start of the investigation loop.
+// The app shell sends visitors without a session to /login; the Services
+// empty state links to onboarding when no data has arrived yet.
 export default function Home() {
-  redirect("/settings/api-keys");
+  redirect("/services");
 }

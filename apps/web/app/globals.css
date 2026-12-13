@@ -38,3 +38,18 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* uPlot legend and cursor, in the app's type and colours. */
+.spanlens-uplot .u-legend {
+  font-size: var(--text-xs);
+  color: var(--foreground-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.spanlens-uplot .u-legend .u-marker {
+  width: 8px;
+  height: 8px;
+}
+.spanlens-uplot .u-select {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}

@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, KeyRound, Plus } from "lucide-react";
+import { Check, Copy, Plus } from "lucide-react";
 import { useState } from "react";
 import { useSession } from "@/components/auth/session-provider";
+import { PageContainer, PageHeader } from "@/components/layout";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +22,7 @@ export interface ApiKey {
   revoked_at: string | null;
 }
 
-interface CreatedKey {
+export interface CreatedKey {
   api_key: ApiKey;
   secret: string;
 }
@@ -55,14 +56,14 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-function OtlpSnippet({ secret }: { secret?: string }) {
+export function OtlpSnippet({ secret }: { secret?: string }) {
   const text = `OTEL_EXPORTER_OTLP_ENDPOINT=${INGEST_URL}\nOTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ${secret ?? "sl_ingest_<prefix>_<secret>"}"`;
   return (
     <pre className="overflow-x-auto rounded-md border bg-surface p-3 font-mono text-xs leading-relaxed">{text}</pre>
   );
 }
 
-function NewKeySecret({ created, onDone }: { created: CreatedKey; onDone: () => void }) {
+export function NewKeySecret({ created, onDone }: { created: CreatedKey; onDone: () => void }) {
   return (
     <section aria-labelledby="new-key-title" className="flex flex-col gap-3 rounded-md border border-success/50 bg-success/5 p-4">
       <h2 id="new-key-title" className="font-medium">
@@ -92,7 +93,7 @@ function NewKeySecret({ created, onDone }: { created: CreatedKey; onDone: () => 
   );
 }
 
-function CreateKeyForm({ onCreated }: { onCreated: (k: CreatedKey) => void }) {
+export function CreateKeyForm({ onCreated }: { onCreated: (k: CreatedKey) => void }) {
   const qc = useQueryClient();
   const [kind, setKind] = useState<"ingest" | "query">("ingest");
   const create = useMutation({
@@ -175,13 +176,13 @@ function KeyRow({ k, canRevoke }: { k: ApiKey; canRevoke: boolean }) {
 
   return (
     <tr className="border-b last:border-0">
-      <td className="py-2 pr-4 font-medium">{k.name}</td>
-      <td className="py-2 pr-4">{k.kind}</td>
+      <td className="py-2 pr-4 font-medium whitespace-nowrap">{k.name}</td>
+      <td className="hidden py-2 pr-4 sm:table-cell">{k.kind}</td>
       <td className="py-2 pr-4 font-mono text-xs">
         sl_{k.kind}_{k.prefix}_…
       </td>
-      <td className="py-2 pr-4 text-foreground-secondary">{fmt(k.created_at)}</td>
-      <td className="py-2 pr-4 text-foreground-secondary">{fmt(k.last_used_at)}</td>
+      <td className="hidden py-2 pr-4 text-foreground-secondary md:table-cell">{fmt(k.created_at)}</td>
+      <td className="hidden py-2 pr-4 text-foreground-secondary md:table-cell">{fmt(k.last_used_at)}</td>
       <td className="py-2 pr-4">
         {revoked ? (
           <span className="text-muted-foreground">Revoked {fmt(k.revoked_at)}</span>
@@ -225,16 +226,8 @@ export function ApiKeys() {
   });
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <KeyRound aria-hidden className="size-5" />
-          API keys
-        </h1>
-        <p className="mt-1 text-sm text-foreground-secondary">
-          Ingest keys send telemetry to Spanlens. Query keys read it through the API.
-        </p>
-      </div>
+    <PageContainer>
+      <PageHeader title="API keys" description="Ingest keys send telemetry to Spanlens. Query keys read it through the API." />
 
       {!isAdmin ? (
         <EmptyState title="Only admins can manage API keys">
@@ -254,21 +247,18 @@ export function ApiKeys() {
               <div className="mt-2">
                 <OtlpSnippet />
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                In this build the ingest service does not yet accept OTLP data. The receivers arrive in phase 2.
-              </p>
             </EmptyState>
           ) : (
-            <div className="overflow-x-auto rounded-md border">
+            <div className="w-full min-w-0 overflow-x-auto rounded-md border">
               <table className="w-full text-sm">
                 <caption className="sr-only">API keys in this workspace</caption>
                 <thead className="border-b bg-surface text-left text-xs text-muted-foreground">
                   <tr>
                     <th scope="col" className="px-0 py-2 pr-4 pl-3 font-medium">Name</th>
-                    <th scope="col" className="py-2 pr-4 font-medium">Kind</th>
+                    <th scope="col" className="hidden py-2 pr-4 font-medium sm:table-cell">Kind</th>
                     <th scope="col" className="py-2 pr-4 font-medium">Key</th>
-                    <th scope="col" className="py-2 pr-4 font-medium">Created</th>
-                    <th scope="col" className="py-2 pr-4 font-medium">Last used</th>
+                    <th scope="col" className="hidden py-2 pr-4 font-medium md:table-cell">Created</th>
+                    <th scope="col" className="hidden py-2 pr-4 font-medium md:table-cell">Last used</th>
                     <th scope="col" className="py-2 pr-4 font-medium">Status</th>
                     <th scope="col" className="py-2 pr-3"><span className="sr-only">Actions</span></th>
                   </tr>
@@ -283,6 +273,6 @@ export function ApiKeys() {
           )}
         </>
       )}
-    </div>
+    </PageContainer>
   );
 }

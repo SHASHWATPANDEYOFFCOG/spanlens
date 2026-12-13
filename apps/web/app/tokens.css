@@ -39,6 +39,13 @@
   /* 4 px spacing: p-1 = 4px, p-2 = 8px, p-3 = 12px, p-4 = 16px ... */
   --spacing: 4px;
 
+  /* Layout dimensions: w-sidebar, h-header, h-row, max-w-page. */
+  --spacing-sidebar: 208px;
+  --spacing-header: 48px;
+  --spacing-row: 28px;
+  --spacing-control: 32px;
+  --container-page: 1600px;
+
   --radius-sm: 3px;
   --radius-md: 6px;
   --radius-lg: 8px;
@@ -89,7 +96,7 @@
   --popover: #ffffff;
   --popover-foreground: #14171c;
 
-  --success: #1a7f37;
+  --success: #17732f;
   --warning: #8a5a00;
   --destructive: #c4232c;
   --info: #0969da;
@@ -103,6 +110,14 @@
   --service-5: #d55e00;
   --service-6: #c675a2;
   --service-7: #8e8e8e;
+
+  /* Log severity (text colours, AA on every surface). */
+  --sev-trace: #5d6570;
+  --sev-debug: #4b5563;
+  --sev-info: #0369a1;
+  --sev-warn: #8a5a00;
+  --sev-error: #c4232c;
+  --sev-fatal: #a21caf;
 }
 
 /* ---------- Dark theme (default; set on <html>) ---------- */
@@ -143,6 +158,13 @@
   --service-5: #d55e00;
   --service-6: #cc79a7;
   --service-7: #999999;
+
+  --sev-trace: #8a929e;
+  --sev-debug: #a8afb9;
+  --sev-info: #38bdf8;
+  --sev-warn: #d29922;
+  --sev-error: #f47067;
+  --sev-fatal: #e879f9;
 }
 
 /* Expose the semantic colours as Tailwind utilities (bg-surface, text-success ...). */
@@ -179,4 +201,10 @@
   --color-service-5: var(--service-5);
   --color-service-6: var(--service-6);
   --color-service-7: var(--service-7);
+  --color-sev-trace: var(--sev-trace);
+  --color-sev-debug: var(--sev-debug);
+  --color-sev-info: var(--sev-info);
+  --color-sev-warn: var(--sev-warn);
+  --color-sev-error: var(--sev-error);
+  --color-sev-fatal: var(--sev-fatal);
 }
