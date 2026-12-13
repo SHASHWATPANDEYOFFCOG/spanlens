@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { TraceSummary } from "@/lib/api-types";
 import { formatDuration, formatTime } from "@/lib/format";
 import { serviceColorVar } from "@/lib/tokens";
@@ -29,11 +29,16 @@ export function ScatterPlot({
   const svg = useRef<SVGSVGElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   // The viewBox tracks the real width so text and points are never stretched.
+  // The SVG is width 100% so it can never widen its container (a fixed
+  // 800px first render once pushed narrow pages into horizontal overflow);
+  // the first measurement happens before paint.
   const [W, setW] = useState(800);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setW(Math.max(240, el.clientWidth)));
+    const measure = () => setW(Math.max(240, el.clientWidth));
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -58,11 +63,11 @@ export function ScatterPlot({
   const errors = traces.filter((t) => t.error).length;
 
   return (
-    <div ref={wrap} className="relative">
+    <div ref={wrap} className="relative min-w-0">
       <svg
         ref={svg}
         viewBox={`0 0 ${W} ${H}`}
-        width={W}
+        width="100%"
         height={H}
         className="block touch-none select-none"
         role="img"
