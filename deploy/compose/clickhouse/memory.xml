@@ -1,0 +1,12 @@
+<!-- Explicit ClickHouse memory limits (docs/deploy.md requires them).
+     The server stops at 2.5 GiB, inside the container's 3 GiB limit, so
+     ClickHouse fails a query instead of being OOM-killed. -->
+<clickhouse>
+    <max_server_memory_usage>2684354560</max_server_memory_usage>
+    <mark_cache_size>268435456</mark_cache_size>
+    <profiles>
+        <default>
+            <max_memory_usage>1073741824</max_memory_usage>
+        </default>
+    </profiles>
+</clickhouse>
