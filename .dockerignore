@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.next
+apps/web/e2e/.results
+apps/web/e2e/screenshots
+bin
+bench/results
+demo/collector/out
+**/__pycache__

@@ -1,0 +1,54 @@
+# Public entry point for a single-VM deployment. Caddy obtains and renews
+# TLS certificates for every site below on its own (ports 80 and 443 must be
+# reachable). Hostnames come from .env.
+{
+	email {$ACME_EMAIL}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+{$APP_DOMAIN} {
+	import security_headers
+	header X-Frame-Options DENY
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+{$API_DOMAIN} {
+	import security_headers
+	encode zstd gzip
+	# Prometheus scrapes /metrics inside the compose network. Never publish it.
+	@metrics path /metrics /metrics/*
+	respond @metrics 404
+	reverse_proxy api:8080 {
+		# Live tail is server-sent events: pass each event through at once.
+		flush_interval -1
+	}
+}
+
+{$INGEST_DOMAIN} {
+	# OTLP/gRPC and OTLP/HTTP share 443. gRPC goes to ingest's gRPC port over
+	# cleartext HTTP/2 inside the network; everything else is OTLP/HTTP.
+	@grpc protocol grpc
+	handle @grpc {
+		reverse_proxy h2c://ingest:4317
+	}
+	handle {
+		reverse_proxy ingest:4318
+	}
+}
+
+{$GRAFANA_DOMAIN} {
+	import security_headers
+	basic_auth {
+		admin {$GRAFANA_BASIC_AUTH_HASH}
+	}
+	reverse_proxy grafana:3000
+}

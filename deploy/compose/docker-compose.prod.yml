@@ -1,0 +1,80 @@
+# Production overrides for one VM. Use together with docker-compose.yml:
+#
+#   docker compose -f deploy/compose/docker-compose.yml \
+#     -f deploy/compose/docker-compose.prod.yml --env-file .env up -d
+#
+# Differences from the local stack:
+#   - Caddy is the only service published on the host (80, 443).
+#   - Spanlens services run released images from GHCR instead of building.
+#   - Two processor replicas share the spans topic's partitions.
+#   - Cookies are Secure and the API only trusts the public app origin.
+# Needs Docker Compose 2.24.4 or newer (the !reset tag).
+
+services:
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN in .env}
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+      INGEST_DOMAIN: ${INGEST_DOMAIN:?set INGEST_DOMAIN in .env}
+      GRAFANA_DOMAIN: ${GRAFANA_DOMAIN:?set GRAFANA_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      GRAFANA_BASIC_AUTH_HASH: ${GRAFANA_BASIC_AUTH_HASH:?set GRAFANA_BASIC_AUTH_HASH in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web, api, ingest, grafana]
+    mem_limit: 128m
+
+  redpanda: { ports: !reset [] }
+  clickhouse: { ports: !reset [] }
+  postgres: { ports: !reset [] }
+  redis: { ports: !reset [] }
+
+  migrate-postgres:
+    build: !reset null
+    image: ${SPANLENS_IMAGE_PREFIX:-ghcr.io/shashwatpandeyoffcog/spanlens}-migrate:${SPANLENS_VERSION:?set SPANLENS_VERSION}
+  migrate-clickhouse:
+    build: !reset null
+    image: ${SPANLENS_IMAGE_PREFIX:-ghcr.io/shashwatpandeyoffcog/spanlens}-migrate:${SPANLENS_VERSION:?set SPANLENS_VERSION}
+
+  api:
+    build: !reset null
+    image: ${SPANLENS_IMAGE_PREFIX:-ghcr.io/shashwatpandeyoffcog/spanlens}-api:${SPANLENS_VERSION:?set SPANLENS_VERSION}
+    ports: !reset []
+    environment:
+      ALLOWED_ORIGINS: https://${APP_DOMAIN}
+      APP_URL: https://${APP_DOMAIN}
+      SECURE_COOKIES: "true"
+
+  ingest:
+    build: !reset null
+    image: ${SPANLENS_IMAGE_PREFIX:-ghcr.io/shashwatpandeyoffcog/spanlens}-ingest:${SPANLENS_VERSION:?set SPANLENS_VERSION}
+    ports: !reset []
+
+  processor:
+    build: !reset null
+    image: ${SPANLENS_IMAGE_PREFIX:-ghcr.io/shashwatpandeyoffcog/spanlens}-processor:${SPANLENS_VERSION:?set SPANLENS_VERSION}
+    ports: !reset []
+    deploy:
+      replicas: 2
+
+  web:
+    build: !reset null
+    image: ${SPANLENS_IMAGE_PREFIX:-ghcr.io/shashwatpandeyoffcog/spanlens}-web:${SPANLENS_VERSION:?set SPANLENS_VERSION}
+    ports: !reset []
+
+  prometheus: { ports: !reset [] }
+  grafana:
+    ports: !reset []
+    environment:
+      GF_SERVER_ROOT_URL: https://${GRAFANA_DOMAIN}
+
+  demo-frontend-api: { ports: !reset [] }
+
+volumes:
+  caddy_data:
+  caddy_config:

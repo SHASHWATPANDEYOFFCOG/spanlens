@@ -1,0 +1,12 @@
+<!-- Prometheus endpoint on :9363 inside the compose network (not published).
+     Asynchronous metrics include MaxPartCountForPartition and free disk,
+     which the too-many-parts and disk runbooks use. -->
+<clickhouse>
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>9363</port>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+    </prometheus>
+</clickhouse>

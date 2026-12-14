@@ -32,3 +32,6 @@ Thumbs.db
 # Demo collector output
 demo/collector/out/
 __pycache__/
+
+# Benchmark raw output (curated results live in docs/benchmarks/)
+bench/results/

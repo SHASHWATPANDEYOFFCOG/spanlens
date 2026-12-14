@@ -58,8 +58,19 @@ demo-check: ## Lint and build the demo services (Go, Node syntax, Python import)
 	cd demo/frontend-api && node --check server.cjs && node --check instrumentation.cjs
 	cd demo/inventory && python -c "import ast,sys; ast.parse(open('app.py').read())"
 
-loadgen: ## Ingest load with telemetrygen (phase 7)
-	@echo "Not implemented yet: arrives with phase 7 benchmarks (docs/PROGRESS.md)"
+# Load for a running stack (make up). Needs an ingest key from Settings > API keys.
+RATE     ?= 100
+DURATION ?= 60s
+TELEMETRYGEN := ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.167.0
 
-bench: ## Benchmarks (phase 7)
-	@echo "Not implemented yet: arrives with phase 7 benchmarks (docs/PROGRESS.md)"
+loadgen: ## telemetrygen load on local ingest: 4 workers x RATE traces/s, 5 spans each
+	@test -n "$(SPANLENS_INGEST_KEY)" || { echo "set SPANLENS_INGEST_KEY to an ingest key"; exit 1; }
+	docker run --rm --network spanlens_default $(TELEMETRYGEN) traces \
+		--otlp-endpoint ingest:4317 --otlp-insecure \
+		--otlp-header 'Authorization="Bearer $(SPANLENS_INGEST_KEY)"' \
+		--rate $(RATE) --duration $(DURATION) --workers 4 --child-spans 4
+
+bench: ## Go micro-benchmarks; raw output goes to bench/results/
+	mkdir -p bench/results
+	go test -run '^$$' -bench . -benchmem -count 5 ./internal/sampler ./internal/traces \
+		| tee bench/results/go-$$(date -u +%Y%m%dT%H%M%SZ).txt

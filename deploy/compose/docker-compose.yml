@@ -59,6 +59,7 @@ services:
     volumes:
       - clickhouse:/var/lib/clickhouse
       - ./clickhouse/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+      - ./clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
     ulimits:
       nofile: { soft: 262144, hard: 262144 }
     mem_limit: 3g
@@ -149,6 +150,56 @@ services:
     # The sampler buffer is bounded by SAMPLER_MAX_TRACES; size this with it.
     mem_limit: 768m
 
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/web.Dockerfile
+      args:
+        # Inlined into the browser bundle: the URLs the browser uses.
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
+        NEXT_PUBLIC_INGEST_URL: ${PUBLIC_INGEST_URL:-http://localhost:4318}
+    image: spanlens-web:dev
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["3000:3000"]
+    mem_limit: 256m
+
+  # --- Monitoring for Spanlens itself. Bound to localhost; reach Grafana
+  # through an SSH tunnel or, in production, Caddy with basic auth.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ../observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
+    mem_limit: 512m
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # In production Caddy's basic auth sits in front; Grafana must not try
+      # to read that Authorization header as its own login.
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3001}
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    depends_on: [prometheus]
+    ports: ["127.0.0.1:3001:3000"]
+    restart: unless-stopped
+    mem_limit: 256m
+
   # --- Demo shop (profile "demo"): docker compose --profile demo up -d
   # Three instrumented services export OTLP to a Collector, which writes a
   # local span file and forwards everything to ingest with SPANLENS_INGEST_KEY.
@@ -223,3 +274,5 @@ volumes:
   redpanda:
   clickhouse:
   postgres:
+  prometheus:
+  grafana:
