@@ -1,0 +1,71 @@
+name: release
+
+# A version tag (v1.2.3) builds and pushes images tagged with the version,
+# then deploys them to the VM.
+#
+# Deployment runs only when the repository variable DEPLOY_ENABLED is "true"
+# and these secrets exist (environment "production"):
+#   DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_HOST_FINGERPRINT
+# The VM needs the repository checked out at /opt/spanlens and a filled-in
+# /opt/spanlens/.env (see docs/deploy.md).
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  images:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/images.yml
+    with:
+      tags: ${{ github.ref_name }} latest
+
+  deploy:
+    name: deploy to VM
+    needs: [images]
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          VERSION: ${{ github.ref_name }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
+          envs: VERSION
+          script: |
+            set -eu
+            cd /opt/spanlens
+            git fetch --tags --quiet origin
+            git checkout --quiet "$VERSION"
+            sed -i "s|^SPANLENS_VERSION=.*|SPANLENS_VERSION=$VERSION|" .env
+            grep -q "^SPANLENS_VERSION=" .env || echo "SPANLENS_VERSION=$VERSION" >> .env
+            dc() { docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.prod.yml --env-file .env "$@"; }
+            dc pull --quiet
+            # Migrations first, as one-off containers. A failure stops the deploy
+            # with the old version still running.
+            dc run --rm migrate-postgres
+            dc run --rm migrate-clickhouse
+            dc up -d --remove-orphans
+            # The Spanlens images are distroless (no shell or curl), so readiness
+            # is checked from the Caddy container (Alpine, has wget).
+            for url in http://api:8080/readyz http://ingest:8081/readyz http://web:3000/login; do
+              for i in $(seq 1 30); do
+                if dc exec -T caddy wget -q -O /dev/null "$url"; then echo "ready: $url"; break; fi
+                [ "$i" = 30 ] && { echo "not ready: $url"; dc logs --tail=100 api ingest processor web; exit 1; }
+                sleep 2
+              done
+            done
+            echo "deployed $VERSION"

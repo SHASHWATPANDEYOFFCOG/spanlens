@@ -1,0 +1,96 @@
+name: images
+
+# Builds the five Spanlens images, scans each with Trivy and pushes them to
+# GHCR as ghcr.io/<owner>/spanlens-<name>:<tag>. Called by ci.yml (main) and
+# release.yml (version tags).
+on:
+  workflow_call:
+    inputs:
+      tags:
+        description: Space-separated image tags, e.g. "main sha-1a2b3c4"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: image (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: api, file: deploy/docker/go.Dockerfile, args: "BIN=api" }
+          - { name: ingest, file: deploy/docker/go.Dockerfile, args: "BIN=ingest" }
+          - { name: processor, file: deploy/docker/go.Dockerfile, args: "BIN=processor" }
+          - { name: migrate, file: deploy/docker/migrate.Dockerfile, args: "" }
+          - { name: web, file: deploy/docker/web.Dockerfile, args: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Image name and tags
+        id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TAGS: ${{ inputs.tags }}
+          NAME: ${{ matrix.name }}
+        run: |
+          image="ghcr.io/${OWNER,,}/spanlens-${NAME}"
+          set -- $TAGS
+          {
+            echo "image=$image"
+            echo "first=$image:$1"
+            echo "tags<<EOF"
+            for t in $TAGS; do echo "$image:$t"; done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build arguments
+        id: args
+        env:
+          MATRIX_ARGS: ${{ matrix.args }}
+          # The browser bundle needs the public URLs at build time. Set these as
+          # repository variables for a real deployment.
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL || 'http://localhost:8080' }}
+          PUBLIC_INGEST_URL: ${{ vars.PUBLIC_INGEST_URL || 'http://localhost:4318' }}
+          NAME: ${{ matrix.name }}
+        run: |
+          {
+            echo "args<<EOF"
+            [ -n "$MATRIX_ARGS" ] && echo "$MATRIX_ARGS"
+            if [ "$NAME" = web ]; then
+              echo "NEXT_PUBLIC_API_URL=$PUBLIC_API_URL"
+              echo "NEXT_PUBLIC_INGEST_URL=$PUBLIC_INGEST_URL"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          build-args: ${{ steps.args.outputs.args }}
+          tags: ${{ steps.meta.outputs.tags }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.first }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          for t in $TAGS; do docker push "$t"; done

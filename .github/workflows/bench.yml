@@ -1,0 +1,95 @@
+name: bench
+
+# Manual. Results are uploaded as artifacts with the runner's hardware; copy
+# the ones worth keeping into docs/benchmarks/ together with that context.
+on:
+  workflow_dispatch:
+    inputs:
+      traces_per_second:
+        description: telemetrygen traces/s per worker (4 workers, 5 spans per trace)
+        default: "250"
+      duration:
+        description: Load duration (Go duration, e.g. 120s)
+        default: "120s"
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go micro-benchmarks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Hardware
+        run: |
+          mkdir -p bench/results
+          { go version; nproc; grep -m1 'model name' /proc/cpuinfo; free -h | head -2; } | tee bench/results/hardware.txt
+      - run: make bench
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: go-bench, path: bench/results/ }
+
+  ingest:
+    name: Ingest load through the full stack
+    runs-on: ubuntu-24.04
+    env:
+      DC: docker compose -f deploy/compose/docker-compose.yml --env-file .env
+      RATE: ${{ inputs.traces_per_second }}
+      DURATION: ${{ inputs.duration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Write .env with throwaway secrets
+        run: |
+          cp .env.example .env
+          sed -i "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$(openssl rand -base64 48 | tr -d '\n')|" .env
+          sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" .env
+          sed -i "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=$(openssl rand -hex 16)|" .env
+          sed -i "s|^MASTER_ENCRYPTION_KEY=.*|MASTER_ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
+          sed -i "s|^GRAFANA_ADMIN_PASSWORD=.*|GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)|" .env
+      - name: Start the stack
+        run: $DC up -d --build api ingest processor redis redpanda-init
+      - name: Workspace and ingest key
+        run: |
+          for port in 8080 8081 8082; do curl -fsS --retry 60 --retry-all-errors --retry-delay 2 "http://localhost:$port/readyz" >/dev/null; done
+          token=$(curl -fsS -X POST http://localhost:8080/api/v1/auth/signup -H 'Content-Type: application/json' \
+            -H 'Origin: http://localhost:3000' \
+            -d '{"email":"bench@example.test","password":"bench-only-password-1","tenant_name":"Bench"}' | jq -r .access_token)
+          key=$(curl -fsS -X POST http://localhost:8080/api/v1/api-keys -H "Authorization: Bearer $token" \
+            -H 'Content-Type: application/json' -H 'Origin: http://localhost:3000' \
+            -d '{"name":"bench","kind":"ingest"}' | jq -r .secret)
+          echo "::add-mask::$key"
+          echo "SPANLENS_INGEST_KEY=$key" >> "$GITHUB_ENV"
+          # Raise the default quota so the benchmark measures the pipeline, not the limiter.
+          $DC exec -T postgres psql -U spanlens -d spanlens -c "UPDATE quotas SET spans_per_sec = 1000000"
+      - name: Load
+        run: |
+          mkdir -p bench/results
+          { nproc; grep -m1 'model name' /proc/cpuinfo; free -h | head -2; docker version --format '{{.Server.Version}}'; } > bench/results/hardware.txt
+          curl -fsS http://localhost:8081/metrics > bench/results/ingest-before.prom
+          curl -fsS http://localhost:8082/metrics > bench/results/processor-before.prom
+          make loadgen RATE="$RATE" DURATION="$DURATION" 2>&1 | tail -20 | tee bench/results/telemetrygen.txt
+          sleep 30   # let the sampler decide and the writer flush
+          curl -fsS http://localhost:8081/metrics > bench/results/ingest-after.prom
+          curl -fsS http://localhost:8082/metrics > bench/results/processor-after.prom
+      - name: Summary
+        run: |
+          m() { grep -E "^$1" "$2" | awk '{s+=$2} END {printf "%.0f", s}'; }
+          acc_b=$(m 'spanlens_ingest_spans_total\{result="accepted",signal="spans"\}' bench/results/ingest-before.prom)
+          acc_a=$(m 'spanlens_ingest_spans_total\{result="accepted",signal="spans"\}' bench/results/ingest-after.prom)
+          wr_a=$(m 'spanlens_writer_batch_rows_sum\{table="spans"\}' bench/results/processor-after.prom)
+          lag=$(m 'spanlens_processor_consumer_lag' bench/results/processor-after.prom)
+          {
+            echo "rate input: $RATE traces/s per worker x 4 workers, 5 spans per trace, for $DURATION"
+            echo "spans accepted by ingest: $((acc_a - acc_b))"
+            echo "span rows written (after tail sampling): $wr_a"
+            echo "consumer lag at end (records): $lag"
+          } | tee bench/results/summary.txt
+          cat bench/results/summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: ingest-load, path: bench/results/ }
+      - name: Tear down
+        if: always()
+        run: $DC down -v

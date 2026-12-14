@@ -112,11 +112,35 @@ jobs:
           sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" .env
           sed -i "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=$(openssl rand -hex 16)|" .env
           sed -i "s|^MASTER_ENCRYPTION_KEY=.*|MASTER_ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
-          # Fast decisions and policy refresh so the gate below finishes quickly.
+          # Fast decisions and policy refresh so the checks below finish quickly.
           sed -i "s|^SAMPLER_DECISION_WAIT_MS=.*|SAMPLER_DECISION_WAIT_MS=2000|" .env
           sed -i "s|^SAMPLING_POLICY_REFRESH=.*|SAMPLING_POLICY_REFRESH=5s|" .env
-      - name: Validate compose file
-        run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile demo config --quiet
+      - name: Validate compose files
+        run: |
+          docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile demo config --quiet
+          # The production override, with placeholder values for its required settings.
+          APP_DOMAIN=app.example.test API_DOMAIN=api.example.test INGEST_DOMAIN=ingest.example.test \
+          GRAFANA_DOMAIN=grafana.example.test ACME_EMAIL=ops@example.test GRAFANA_BASIC_AUTH_HASH=placeholder \
+          SPANLENS_VERSION=ci docker compose -f deploy/compose/docker-compose.yml \
+            -f deploy/compose/docker-compose.prod.yml --env-file .env --profile demo config --quiet
+          docker run --rm -v "$PWD/deploy/compose/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -e APP_DOMAIN=app.example.test -e API_DOMAIN=api.example.test -e INGEST_DOMAIN=ingest.example.test \
+            -e GRAFANA_DOMAIN=grafana.example.test -e ACME_EMAIL=ops@example.test \
+            -e GRAFANA_BASIC_AUTH_HASH='$2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG' \
+            caddy:2.11.9 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -v "$PWD/deploy/observability/prometheus.yml:/p.yml:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check config /p.yml
+          # Every Grafana panel query must parse: check them as recording rules.
+          python3 -c '
+          import json
+          d = json.load(open("deploy/observability/grafana/dashboards/spanlens.json"))
+          exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
+          print("groups:\n- name: dashboard\n  rules:")
+          for i, e in enumerate(exprs):
+              print(f"  - record: panel_query_{i}\n    expr: {json.dumps(e)}")
+          ' > /tmp/dashboard-rules.yml
+          docker run --rm -v /tmp/dashboard-rules.yml:/r.yml:ro --entrypoint promtool \
+            prom/prometheus:v3.17.0 check rules /r.yml
       - name: Start the stack
         run: docker compose -f deploy/compose/docker-compose.yml --env-file .env up -d --build api ingest processor redis redpanda-init
       - name: Health and API smoke test
@@ -139,6 +163,14 @@ jobs:
           # Keep every trace so stored rows can be compared with what the shop sent.
           docker compose -f deploy/compose/docker-compose.yml --env-file .env exec -T postgres \
             psql -U spanlens -d spanlens -c "UPDATE sampling_policies SET base_rate = 1"
+      - name: PostgreSQL backup restores
+        env:
+          COMPOSE_FILES: -f deploy/compose/docker-compose.yml
+          BACKUP_DIR: ${{ runner.temp }}/pg-backups
+        run: |
+          bash deploy/scripts/pg-backup.sh
+          bash deploy/scripts/pg-restore-check.sh "$(ls -1t "$BACKUP_DIR"/spanlens-*.dump | head -1)" | tee restore.txt
+          grep -E '^tenants +1$' restore.txt
       - name: Migrations are idempotent in compose
         run: |
           docker compose -f deploy/compose/docker-compose.yml --env-file .env run --rm migrate-postgres
@@ -151,7 +183,7 @@ jobs:
             demo-collector demo-inventory demo-checkout demo-frontend-api demo-traffic
           sleep 55
           python3 demo/collector/check_traces.py demo/collector/out/traces.jsonl
-      - name: "Phase 2 gate: every span the shop sent is stored once in ClickHouse"
+      - name: Every span the shop sent is stored once in ClickHouse
         run: |
           expected=$(python3 demo/collector/check_traces.py --count-spans demo/collector/out/traces.jsonl)
           ch() { docker compose -f deploy/compose/docker-compose.yml --env-file .env exec -T clickhouse \
@@ -208,3 +240,14 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+  images:
+    name: images (build, scan, push to GHCR)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [go, integration, web]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/images.yml
+    with:
+      tags: main sha-${{ github.sha }}
