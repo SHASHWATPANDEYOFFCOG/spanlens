@@ -40,6 +40,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# Playwright output (screenshots are reviewed locally; see docs/UI_CONSISTENCY_AUDIT.md)
+# Playwright output (screenshots are reviewed locally, not committed)
 /e2e/.results/
 /e2e/screenshots/

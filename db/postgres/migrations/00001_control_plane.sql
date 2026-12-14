@@ -1,6 +1,6 @@
 -- Control plane: tenants, users, memberships, sessions, API keys and the
 -- per-tenant settings ingest needs (quotas, retention, sampling).
--- Alert tables arrive with phase 6.
+-- Alert tables are in 00002_alerts.sql.
 --
 -- uuidv7() is built into PostgreSQL 18. Time-ordered UUIDs keep B-tree
 -- inserts append-only, unlike random v4 UUIDs.

@@ -1,4 +1,4 @@
--- Telemetry schema from docs/PROMPT.md ("ClickHouse DDL").
+-- Telemetry schema: spans, logs, and the tables and views derived from them.
 --
 -- ClickHouse primer: a MergeTree table stores rows sorted by its ORDER BY key
 -- in immutable "parts" that are merged in the background. The sort key is

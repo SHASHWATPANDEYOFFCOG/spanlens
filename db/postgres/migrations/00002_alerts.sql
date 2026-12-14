@@ -1,8 +1,7 @@
 -- Alerting: rules, their current state, the history of state changes and a
 -- durable queue of webhook deliveries.
 --
--- Two columns go beyond the list in docs/PROMPT.md, because the evaluator
--- cannot work without them:
+-- Two columns the evaluator depends on:
 --   alert_rules.log_query     the words a log_match_count rule counts
 --   alert_states.clear_since  when a firing rule's value last went back
 --                             under the threshold; the rule resolves once

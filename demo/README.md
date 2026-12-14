@@ -9,7 +9,7 @@ k6 (traffic/shop.js)
               └─▶ inventory  Python FastAPI, :9003  POST /reserve
 ```
 
-All three export OTLP/HTTP (protobuf) and are configured only through the standard variables: `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` and, once Spanlens ingest exists (phase 2), `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer sl_ingest_..."`.
+All three export OTLP/HTTP (protobuf) and are configured only through the standard variables: `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer sl_ingest_..."` when sending straight to Spanlens ingest.
 
 ## Fault flags
 
@@ -36,7 +36,7 @@ Fault flags pass through from `.env` or the shell, for example `FAULT_INVENTORY_
 
 ## Run without Docker
 
-This is how the week 1 gate was checked on Windows (see docs/PROGRESS.md). Each command runs in its own terminal from the repository root.
+Useful on machines without Docker (tested on Windows). Each command runs in its own terminal from the repository root.
 
 ```sh
 # 1. Collector (otelcol-contrib 0.167.0): OTLP on 127.0.0.1:4317/4318,

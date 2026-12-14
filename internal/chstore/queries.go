@@ -186,11 +186,11 @@ func (r *Reader) SearchTraces(ctx context.Context, q TraceQuery) ([]TraceSummary
 		p["cur_ts"], p["cur_id"] = ns(q.AfterTime), q.AfterTraceID
 		having = "HAVING (last_seen, trace_id) < (" + tp("cur_ts") + ", {cur_id:String})"
 	}
-	phase1 := `SELECT trace_id, max(timestamp) AS last_seen FROM spans WHERE ` + strings.Join(where, " AND ") +
+	idQuery := `SELECT trace_id, max(timestamp) AS last_seen FROM spans WHERE ` + strings.Join(where, " AND ") +
 		` GROUP BY trace_id ` + having + ` ORDER BY last_seen DESC, trace_id DESC LIMIT {limit:UInt32}`
 
 	cctx := r.ctx(ctx, p)
-	rows, err := r.s.conn.Query(cctx, phase1)
+	rows, err := r.s.conn.Query(cctx, idQuery)
 	if err != nil {
 		return nil, false, MapError(err)
 	}
@@ -222,7 +222,7 @@ func (r *Reader) SearchTraces(ctx context.Context, q TraceQuery) ([]TraceSummary
 		return nil, false, err
 	}
 	out := make([]TraceSummary, 0, len(ids))
-	for _, id := range ids { // keep phase 1 order
+	for _, id := range ids { // keep the order of the ID query
 		if s, ok := sums[id]; ok {
 			s.LastSeen = last[id]
 			out = append(out, s)
