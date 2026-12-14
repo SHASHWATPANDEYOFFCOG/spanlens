@@ -1,23 +1,33 @@
 # Spanlens
 
-An OpenTelemetry-native backend for traces and logs: standard OTLP ingest, Redpanda, ClickHouse, tail sampling, and a fast investigation UI.
+Spanlens is a backend for OpenTelemetry traces and logs. Point any OTLP
+exporter at it. It keeps the traces that matter (errors, slow requests and a
+sample of the rest) in ClickHouse, and gives you a web app to search and
+inspect them.
 
-> **Status: week 1 of 8 (foundations).** There is no ingest path or trace UI yet. The table below shows what exists and how it was verified; [docs/PROGRESS.md](docs/PROGRESS.md) has the command output.
+## What works
 
-## Feature status
+- **Ingest:** OTLP over gRPC (4317) and HTTP (4318) for traces and logs.
+  Requests are authenticated with ingest keys and limited by per-workspace
+  rate quotas.
+- **Tail sampling:** every trace with an error, every trace with a slow
+  entry span, and a configurable share of the rest.
+- **Traces:** search by service, operation, duration, status and up to five
+  attributes, with a latency scatter plot. The waterfall is virtualized and
+  shows clock-skew adjustments and the critical path.
+- **Logs:** search, histogram, live tail, and the logs for a trace.
+- **Services:** request rate, errors and latency per service and operation,
+  plus a service map.
+- **Alerts:** rules on error rate, p95 latency and matching log count, with
+  signed webhooks and a state history.
+- **Workspaces:** accounts, roles, ingest and query API keys, and retention,
+  sampling and quota settings. Changes are recorded in an audit log.
+- **Operations:** Prometheus metrics from every service, a Grafana dashboard,
+  runbooks, and PostgreSQL backups with a restore check.
 
-| Area | Status |
-| --- | --- |
-| Accounts: sign up, sign in, rotating refresh cookie, logout | Built, tested (unit, integration, API smoke test) |
-| Workspaces, roles, ingest and query API keys | Built, tested (unit, integration) |
-| PostgreSQL control-plane schema | Built, migrations verified (apply twice, reset, apply) |
-| ClickHouse telemetry schema | Written from the spec; first applied by CI |
-| Web app: sign in, sign up, API keys | Built; component tests and production build pass |
-| Demo shop (Node.js, Go, Python) with fault flags | Built; verified exporting to a local Collector |
-| Docker Compose stack | Written; first started by CI |
-| OTLP ingest, processor, tail sampling | Not started (weeks 2 and 5) |
-| Trace search, waterfall, logs | Not started (week 3) |
-| Services, service map, alerts | Not started (week 6) |
+The demo shop in [demo/](demo/) is a small Node.js, Go and Python app with
+fault flags. It exists only to produce realistic traffic, and everything it
+sends is demo data.
 
 ## Architecture
 
@@ -27,53 +37,94 @@ flowchart LR
   I -->|spans.v1, logs.v1 keyed by trace ID| R[(Redpanda)]
   R --> P[processor: tail sampling, batch insert]
   P --> C[(ClickHouse)]
-  W[Next.js app] --> A[api]
+  W[web: Next.js] --> A[api]
   A --> C
-  A --> PG[(PostgreSQL control plane)]
-  A --> RD[(Redis)]
+  A --> PG[(PostgreSQL)]
+  I --> RD[(Redis)]
 ```
 
-The full design, including the reasons behind each choice, is in [docs/PROMPT.md](docs/PROMPT.md).
-
-## Versions
-
-Go 1.27.5 · Next.js 16.5.1 · React 19.3.1 · Tailwind CSS 4.3.3 · PostgreSQL 18.7 · ClickHouse 26.9.54.4 · Redpanda 26.3.2 · Redis 8.6.10 · OpenTelemetry Collector Contrib 0.167.0
+More detail in [docs/architecture.md](docs/architecture.md).
 
 ## Quick start
 
-Requires Docker with Compose v2.
+You need Docker with Compose v2.
 
 ```sh
-cp .env.example .env          # set JWT_SIGNING_KEY (openssl rand -base64 48) and the passwords
-make up                       # stores, migrations, api, ingest, processor
-make demo                     # demo shop + Collector + k6 traffic
-cd apps/web && npm ci && npm run dev   # http://localhost:3000
+cp .env.example .env    # set JWT_SIGNING_KEY (openssl rand -base64 48) and the passwords
+make up                 # stores, migrations, api, ingest, processor, web, Prometheus, Grafana
+make demo               # optional: demo shop, Collector and k6 traffic
 ```
 
-Without Docker, the API runs against any PostgreSQL 18:
+- Web app: http://localhost:3000. Sign up, then create an ingest key under
+  Settings > API keys.
+- Grafana: http://localhost:3001 (user `admin`, password
+  `GRAFANA_ADMIN_PASSWORD` from `.env`).
+- Prometheus: http://localhost:9090.
 
-```sh
-goose -dir db/postgres/migrations postgres "$DATABASE_URL" up
-DATABASE_URL=... JWT_SIGNING_KEY=... SECURE_COOKIES=false ALLOWED_ORIGINS=http://localhost:3000 go run ./cmd/api
-```
+To send data from your own app, set
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` and
+`OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer sl_ingest_..."`.
 
-The demo shop can also run without Docker; see [demo/README.md](demo/README.md).
+For hot reload while working on the web app, run
+`cd apps/web && npm ci && npm run dev` instead of using the container.
+
+## Docs
+
+- [Architecture](docs/architecture.md)
+- [Database schema and queries](docs/database.md)
+- [Security](docs/security.md)
+- [Deploying to a VM](docs/deploy.md)
+- [Scaling](docs/scaling.md)
+- Runbooks: [consumer lag](docs/runbooks/consumer-lag.md),
+  [ClickHouse disk](docs/runbooks/clickhouse-disk.md),
+  [too many parts](docs/runbooks/too-many-parts.md),
+  [sampler memory](docs/runbooks/sampler-memory.md)
+- [HTTP API (OpenAPI)](docs/api/openapi.yaml)
 
 ## Development
 
 ```sh
-make lint test               # golangci-lint, go test -race
-make test-integration        # testcontainers, or SPANLENS_TEST_DATABASE_URL for an existing server
-make web-check               # eslint, tsc, vitest, next build
+make lint test            # golangci-lint, go test -race
+make test-integration     # testcontainers, or SPANLENS_TEST_DATABASE_URL for an existing server
+make web-check            # eslint, tsc, vitest, next build
 make demo-check
+make bench                # Go micro-benchmarks, output in bench/results/
+make loadgen RATE=100     # telemetrygen against a running stack (needs SPANLENS_INGEST_KEY)
 ```
+
+CI runs the checks above. It then starts the full stack in Compose, sends
+demo traffic, and checks that every span arrives in ClickHouse exactly once.
+
+## Benchmarks
+
+[docs/benchmarks/frontend.md](docs/benchmarks/frontend.md) has scroll
+measurements for a 5,000-span waterfall, with the command and the
+conditions.
+
+There are no published ingest or query benchmarks yet. The `bench` workflow
+in GitHub Actions runs them on demand.
+
+## Versions
+
+Go 1.27.5 · Next.js 16.5.1 · React 19.3.1 · Tailwind CSS 4.3.3 · PostgreSQL 18.7 ·
+ClickHouse 26.9.54.4 · Redpanda 26.3.2 · Redis 8.6.10 · OpenTelemetry Collector Contrib 0.167.0
 
 ## Security notes
 
-- Passwords: argon2id (19 MiB, t=2). Access tokens: 15-minute HS256 JWTs held in memory only. Refresh tokens: opaque, rotated on every use, stored as SHA-256, sent as an HttpOnly SameSite=Strict cookie scoped to `/api/v1/auth`. Reusing a rotated token revokes the whole session family.
-- API keys are shown once at creation and stored as SHA-256. Ingest keys cannot call the query API.
-- Logs never include headers, bodies, passwords, tokens or keys.
+- Passwords are hashed with argon2id. Access tokens are 15-minute JWTs held
+  in memory. Refresh tokens rotate on every use and are sent as an HttpOnly,
+  SameSite=Strict cookie. Reusing a rotated token revokes the whole session.
+- API keys are shown once, at creation, and stored as SHA-256 hashes. Ingest
+  keys cannot call the query API.
+- Logs never include request headers, bodies, passwords, tokens or keys.
+
+More in [docs/security.md](docs/security.md).
 
 ## Limitations
 
-Single node by design until week 8; the scaling path is documented in the spec. Benchmarks will be published in `docs/benchmarks/` in week 7, and none are claimed before then.
+- Single node: Spanlens runs on one VM with Docker Compose. See
+  [docs/scaling.md](docs/scaling.md) for the plan beyond that.
+- Sign-up is open to anyone who can reach the app. There are no invitations,
+  password reset or MFA yet.
+- There is no public deployment yet. [docs/deploy.md](docs/deploy.md)
+  describes how to run one.

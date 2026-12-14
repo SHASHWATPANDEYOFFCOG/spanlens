@@ -74,6 +74,9 @@ components:
     NotFound:
       description: Not found in this tenant.
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Validation:
+      description: The body failed validation (422, `/problems/validation`); per-field messages in `errors`.
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     QueryLimit:
       description: The query hit a resource limit. Narrow the time range or add filters.
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
@@ -278,22 +281,57 @@ components:
         spans_last_hour: { type: integer }
         services: { type: array, items: { type: string } }
 
+    Session:
+      type: object
+      description: Returned by signup, login and refresh. The refresh token travels only as an HttpOnly cookie scoped to /api/v1/auth.
+      properties:
+        access_token: { type: string, description: 15-minute JWT; keep it in memory, not storage. }
+        token_type: { type: string, enum: [Bearer] }
+        expires_at: { type: string, format: date-time }
+        user: { type: object, properties: { id: { type: string, format: uuid }, email: { type: string } } }
+        tenant: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string }, slug: { type: string } } }
+        role: { $ref: "#/components/schemas/Role" }
+
+    Role:
+      type: string
+      enum: [viewer, developer, admin, owner]
+
+    APIKey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, enum: [ingest, query] }
+        prefix: { type: string, description: Public part of the key, shown so keys can be told apart. }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+
     AlertRuleInput:
       type: object
-      required: [name, kind, service, comparator, threshold, window_s, for_s, severity, webhook_url]
+      required: [name, kind, comparator, threshold, window_s, for_s, severity, webhook_url]
       properties:
-        name: { type: string, maxLength: 200 }
+        name: { type: string, minLength: 1, maxLength: 100 }
         kind: { type: string, enum: [error_rate, p95_latency, log_match_count] }
-        service: { type: string }
-        span_name: { type: string, description: Optional; empty means every entry operation of the service. }
-        log_query: { type: string, description: Required for log_match_count; token match on the log body. }
-        comparator: { type: string, enum: [gt, lt] }
-        threshold: { type: number, description: "error_rate: 0-1; p95_latency: milliseconds; log_match_count: count per window." }
+        service: { type: string, maxLength: 256, description: Required except for log_match_count, where empty means every service. }
+        span_name: { type: string, maxLength: 256, description: Optional for span rules; empty means every entry operation of the service. Not allowed on log rules. }
+        log_query: { type: string, maxLength: 200, description: Required for log_match_count (all words must appear in the body); not allowed on other kinds. }
+        comparator: { type: string, enum: [gt, gte, lt, lte] }
+        threshold: { type: number, minimum: 0, description: "error_rate: a fraction 0-1; p95_latency: milliseconds; log_match_count: lines per window." }
         window_s: { type: integer, minimum: 60, maximum: 86400 }
-        for_s: { type: integer, minimum: 0, maximum: 86400 }
+        for_s: { type: integer, minimum: 0, maximum: 86400, description: How long the condition must hold before firing; 0 fires on the first breach. }
         severity: { type: string, enum: [info, warning, critical] }
-        webhook_url: { type: string, format: uri, description: "https only (http allowed only with ALLOW_PRIVATE_WEBHOOKS); private addresses are refused." }
+        webhook_url: { type: string, format: uri, description: "https and publicly reachable; addresses in private ranges are refused unless ALLOW_PRIVATE_WEBHOOKS is set." }
         enabled: { type: boolean, default: true }
+
+    AlertRulePatch:
+      description: Any subset of AlertRuleInput. Omitted fields keep their value; an omitted webhook_url keeps the stored URL.
+      allOf:
+        - { $ref: "#/components/schemas/AlertRuleInput" }
+        - type: object
+          properties:
+            rotate_secret: { type: boolean, description: Issue a new signing secret; the response then includes it once. }
 
     AlertRule:
       allOf:
@@ -302,72 +340,180 @@ components:
           required: [id, state, created_at]
           properties:
             id: { type: string, format: uuid }
-            state: { type: string, enum: [ok, pending, firing] }
-            state_since: { type: string, format: date-time }
-            last_value: { type: number }
-            last_evaluated_at: { type: string, format: date-time }
+            webhook_url: { type: string, description: Masked to scheme and host, e.g. "https://hooks.example.com/…". }
+            created_by: { type: [string, "null"], format: uuid }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
+            state:
+              type: object
+              properties:
+                state: { type: string, enum: [ok, pending, firing] }
+                since: { type: string, format: date-time }
+                last_value: { type: [number, "null"], description: "null when the window had no data." }
+                last_evaluated_at: { type: [string, "null"], format: date-time }
 
-    AlertRuleCreated:
-      allOf:
-        - $ref: "#/components/schemas/AlertRule"
-        - type: object
-          required: [webhook_secret]
-          properties:
-            webhook_secret:
-              type: string
-              description: Standard Webhooks signing secret (`whsec_...`). Returned once, on creation only.
+    AlertRuleWithSecret:
+      type: object
+      properties:
+        alert_rule: { $ref: "#/components/schemas/AlertRule" }
+        secret:
+          type: string
+          description: Standard Webhooks signing secret (`whsec_...`). Returned only on creation and rotation; stored encrypted.
+
+    Delivery:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, delivered, failed] }
+        attempts: { type: integer }
+        last_status_code: { type: [integer, "null"] }
+        last_error: { type: [string, "null"] }
+        delivered_at: { type: [string, "null"], format: date-time }
 
     AlertEvent:
       type: object
       properties:
-        id: { type: integer }
+        id: { type: string, format: uuid }
         rule_id: { type: string, format: uuid }
         rule_name: { type: string }
-        from_state: { type: string }
-        to_state: { type: string }
-        value: { type: number }
-        example_trace_ids: { type: array, items: { type: string } }
+        from_state: { type: string, enum: [ok, pending, firing] }
+        to_state: { type: string, enum: [ok, pending, firing] }
+        value: { type: [number, "null"] }
+        example_trace_ids: { type: array, maxItems: 3, items: { type: string } }
         at: { type: string, format: date-time }
-        delivery: { type: string, enum: [pending, delivered, failed], description: Webhook delivery outcome. }
+        deliveries: { type: array, items: { $ref: "#/components/schemas/Delivery" } }
 
-    AlertPreview:
+    AlertTestResult:
       type: object
       properties:
-        value: { type: number }
-        breaching: { type: boolean }
-        example_trace_ids: { type: array, items: { type: string } }
-        payload: { type: object, description: The webhook body that would be sent. }
+        value: { type: [number, "null"] }
+        breached: { type: boolean }
+        notification: { type: object, description: The webhook body a state change would send (type alert.test). }
+        delivery:
+          type: object
+          description: Present only with send=true.
+          properties:
+            ok: { type: boolean }
+            status_code: { type: integer }
+            error: { type: string }
 
     RetentionSettings:
       type: object
       required: [traces_days, logs_days]
       properties:
-        traces_days: { type: integer, minimum: 1, maximum: 90 }
-        logs_days: { type: integer, minimum: 1, maximum: 90 }
+        traces_days: { type: integer, minimum: 1, maximum: 365 }
+        logs_days: { type: integer, minimum: 1, maximum: 365 }
+        updated_at: { type: string, format: date-time, readOnly: true }
 
     SamplingSettings:
       type: object
       required: [base_rate, slow_threshold_ms, decision_wait_ms]
       properties:
-        keep_errors: { type: boolean, readOnly: true, description: Always true in v1. }
-        base_rate: { type: number, minimum: 0, maximum: 1 }
+        keep_errors: { type: boolean, readOnly: true, description: Always true; traces with an error are always kept. }
+        base_rate: { type: number, minimum: 0, maximum: 1, description: Share of the remaining traces kept at random. }
         slow_threshold_ms:
           type: object
-          additionalProperties: { type: integer, minimum: 1 }
-          description: Per-service thresholds for entry spans; "*" applies to every other service.
+          additionalProperties: { type: integer, minimum: 1, maximum: 600000 }
+          description: Per-service entry-span thresholds; traces slower than this are kept. "*" applies to every other service.
         decision_wait_ms: { type: integer, minimum: 1000, maximum: 120000 }
         updated_at: { type: string, format: date-time, readOnly: true }
+        applies_within_s: { type: integer, readOnly: true, description: How soon processors pick up a change. }
 
     QuotaSettings:
       type: object
+      required: [spans_per_sec, logs_per_sec, max_payload_bytes]
       properties:
-        spans_per_sec: { type: integer }
-        logs_per_sec: { type: integer }
-        max_payload_bytes: { type: integer }
+        spans_per_sec: { type: integer, minimum: 1, maximum: 1000000 }
+        logs_per_sec: { type: integer, minimum: 1, maximum: 1000000 }
+        max_payload_bytes: { type: integer, minimum: 1024, maximum: 67108864 }
+        updated_at: { type: string, format: date-time, readOnly: true }
+        editable: { type: boolean, readOnly: true, description: True for the owner. }
+        applies_within_s: { type: integer, readOnly: true, description: How soon ingest picks up a change. }
+
+    Member:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        joined_at: { type: string, format: date-time }
 
 paths:
+  /auth/signup:
+    post:
+      summary: Create a user and a workspace; the caller becomes its owner
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, tenant_name]
+              properties: { email: { type: string, format: email }, password: { type: string, minLength: 12 }, tenant_name: { type: string } }
+      responses:
+        "201": { description: Signed in, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "409": { description: Email already registered }
+        "422": { $ref: "#/components/responses/Validation" }
+
+  /auth/login:
+    post:
+      summary: Sign in; sets the refresh cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties: { email: { type: string }, password: { type: string }, tenant: { type: string, description: Workspace slug when the user belongs to several. } }
+      responses:
+        "200": { description: Signed in, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/refresh:
+    post:
+      summary: Rotate the refresh cookie and issue a new access token. Reusing an old cookie revokes the session.
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/logout:
+    post:
+      summary: Revoke the session and clear the cookie
+      security: []
+      responses: { "204": { description: Signed out } }
+
+  /api-keys:
+    get:
+      summary: List API keys (admin)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { api_keys: { type: array, items: { $ref: "#/components/schemas/APIKey" } } } } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      summary: Create an API key (admin). The full key is in the response once and never again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name, kind], properties: { name: { type: string, maxLength: 100 }, kind: { type: string, enum: [ingest, query] } } }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { type: object, properties: { api_key: { $ref: "#/components/schemas/APIKey" }, secret: { type: string } } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Validation" }
+
+  /api-keys/{id}:
+    delete:
+      summary: Revoke an API key (admin). Ingest stops accepting it within 30 seconds (key cache).
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /onboarding/status:
     get:
       summary: Whether this tenant has sent telemetry yet (first-span indicator)
@@ -405,10 +551,11 @@ paths:
 
   /traces:
     get:
-      summary: Trace search (two-phase)
+      summary: Trace search
       description: |
-        Phase 1 finds up to `limit` trace IDs whose spans match every filter,
-        newest first. Phase 2 loads summaries for only those traces. Attribute
+        Runs in two queries: the first finds up to `limit` trace IDs whose
+        spans match every filter, newest first; the second loads summaries
+        for only those traces. Attribute
         filters use `attr.<key>=<value>` with keys matching
         `^[A-Za-z0-9_.\-]{1,128}$`; at most 5 attribute filters.
       parameters:
@@ -518,34 +665,39 @@ paths:
 
   /alert-rules:
     get:
-      summary: List alert rules with their current state
+      summary: List alert rules with their current state (developer)
       responses:
         "200":
           description: OK
-          content: { application/json: { schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/AlertRule" } } } } } }
+          content: { application/json: { schema: { type: object, properties: { alert_rules: { type: array, items: { $ref: "#/components/schemas/AlertRule" } } } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       summary: Create an alert rule (developer)
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRuleInput" } } } }
       responses:
-        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRuleCreated" } } } }
-        "400": { $ref: "#/components/responses/BadRequest" }
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRuleWithSecret" } } } }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Validation" }
 
   /alert-rules/{id}:
     get:
+      summary: One alert rule (developer)
       parameters: [{ $ref: "#/components/parameters/RuleID" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRule" } } } }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
-      summary: Update an alert rule (developer); fields omitted stay unchanged
+      summary: Update an alert rule (developer). A changed condition resets the rule to ok.
       parameters: [{ $ref: "#/components/parameters/RuleID" }]
-      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRuleInput" } } } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRulePatch" } } } }
       responses:
-        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AlertRule" } } } }
-        "400": { $ref: "#/components/responses/BadRequest" }
+        "200":
+          description: OK. With rotate_secret the body is AlertRuleWithSecret.
+          content: { application/json: { schema: { oneOf: [{ $ref: "#/components/schemas/AlertRule" }, { $ref: "#/components/schemas/AlertRuleWithSecret" }] } } }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Validation" }
     delete:
+      summary: Delete an alert rule and its history (developer)
       parameters: [{ $ref: "#/components/parameters/RuleID" }]
       responses:
         "204": { description: Deleted }
@@ -553,49 +705,72 @@ paths:
 
   /alert-rules/{id}/test:
     post:
-      summary: Evaluate a rule now and preview its notification (nothing is sent)
-      parameters: [{ $ref: "#/components/parameters/RuleID" }]
+      summary: Measure a rule now without changing its state; with send=true also POST a signed alert.test notification
+      parameters:
+        - { $ref: "#/components/parameters/RuleID" }
+        - { name: send, in: query, schema: { type: boolean, default: false } }
       responses:
-        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AlertPreview" } } } }
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AlertTestResult" } } } }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/QueryLimit" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /alert-events:
     get:
-      summary: Alert state transitions, newest first
+      summary: Alert state changes, newest first (viewer)
       parameters:
         - { name: rule_id, in: query, schema: { type: string, format: uuid } }
         - { $ref: "#/components/parameters/Cursor" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
       responses:
         "200":
           description: OK
           content:
             application/json:
-              schema: { type: object, properties: { events: { type: array, items: { $ref: "#/components/schemas/AlertEvent" } }, next_cursor: { type: string } } }
+              schema: { type: object, properties: { alert_events: { type: array, items: { $ref: "#/components/schemas/AlertEvent" } }, next_cursor: { type: string } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
 
   /settings/retention:
     get:
+      summary: Retention (admin)
       responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionSettings" } } } } }
     put:
       summary: Change retention (admin). Applies to data received after the change.
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionSettings" } } } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionSettings" } } } }
-        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Validation" }
 
   /settings/sampling:
     get:
+      summary: Tail-sampling policy (admin)
       responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SamplingSettings" } } } } }
     put:
       summary: Change the sampling policy (admin). Processors pick it up within SAMPLING_POLICY_REFRESH.
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SamplingSettings" } } } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SamplingSettings" } } } }
-        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Validation" }
 
   /settings/quotas:
     get:
-      summary: Ingest quotas (read-only in v1)
+      summary: Ingest quotas (admin)
       responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/QuotaSettings" } } } } }
+    put:
+      summary: Change ingest quotas (owner). Ingest picks them up within 30 seconds.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/QuotaSettings" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/QuotaSettings" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Validation" }
+
+  /members:
+    get:
+      summary: Workspace members (admin)
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { members: { type: array, items: { $ref: "#/components/schemas/Member" } } } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
