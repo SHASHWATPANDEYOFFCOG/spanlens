@@ -204,3 +204,49 @@ func TestTokensAreStableAndDistinct(t *testing.T) {
 		t.Fatal("token prefixes")
 	}
 }
+
+func TestNewestRowTimestampGauge(t *testing.T) {
+	st := newStore()
+	w := New(st, Config{BatchRows: 1000, FlushInterval: time.Hour}, discard, prometheus.NewRegistry())
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	w.now = func() time.Time { return now }
+	start(t, w)
+	flush := func(b Batch) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		w.Add(b, nil)
+		if err := w.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gauge := func(table string) float64 { return testutil.ToFloat64(w.newest.WithLabelValues(table)) }
+
+	rows := spans(3)
+	rows[0].Timestamp = now.Add(-30 * time.Second)
+	rows[1].Timestamp = now.Add(-10 * time.Second) // the newest
+	rows[2].Timestamp = now.Add(-20 * time.Second)
+	flush(Batch{Spans: rows, Logs: []otlp.LogRow{{TenantID: "t", Timestamp: now.Add(-5 * time.Second)}}})
+	if got, want := gauge("spans"), float64(now.Add(-10*time.Second).Unix()); got != want {
+		t.Fatalf("spans newest = %v, want %v", got, want)
+	}
+	if got, want := gauge("logs"), float64(now.Add(-5*time.Second).Unix()); got != want {
+		t.Fatalf("logs newest = %v, want %v", got, want)
+	}
+
+	// An older batch (a late retry) does not move it backwards...
+	old := spans(1)
+	old[0].Timestamp = now.Add(-time.Hour)
+	flush(Batch{Spans: old})
+	if got := gauge("spans"); got != float64(now.Add(-10*time.Second).Unix()) {
+		t.Fatalf("gauge moved backwards to %v", got)
+	}
+	// ...and a client clock in the future is capped at now.
+	future := spans(1)
+	future[0].SpanID = "z"
+	future[0].Timestamp = now.Add(time.Hour)
+	flush(Batch{Spans: future})
+	if got := gauge("spans"); got != float64(now.Unix()) {
+		t.Fatalf("future timestamp not capped: %v", got)
+	}
+}

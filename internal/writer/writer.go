@@ -91,6 +91,10 @@ type Writer struct {
 	duration  *prometheus.HistogramVec
 	retries   *prometheus.CounterVec
 	buffered  prometheus.GaugeFunc
+	newest    *prometheus.GaugeVec
+	// newestSet mirrors newest's values. Only the Run goroutine (through
+	// flushOnce and insert) touches it, so it needs no lock.
+	newestSet map[string]float64
 }
 
 // New creates a writer. reg may be nil.
@@ -108,7 +112,7 @@ func New(store Store, cfg Config, log *slog.Logger, reg prometheus.Registerer) *
 		cfg.MaxBackoff = 30 * time.Second
 	}
 	w := &Writer{
-		store: store, cfg: cfg, log: log, now: time.Now, flushReq: make(chan struct{}, 1),
+		store: store, cfg: cfg, log: log, now: time.Now, flushReq: make(chan struct{}, 1), newestSet: map[string]float64{},
 		batchRows: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "spanlens_writer_batch_rows", Help: "Rows per ClickHouse insert, by table.",
 			Buckets: prometheus.ExponentialBuckets(10, 4, 9),
@@ -120,12 +124,19 @@ func New(store Store, cfg Config, log *slog.Logger, reg prometheus.Registerer) *
 		retries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "spanlens_writer_retries_total", Help: "Failed ClickHouse inserts that were retried, by table.",
 		}, []string{"table"}),
+		// time() minus this is end-to-end freshness: how far behind real time
+		// the newest queryable row is. Capped at now so a client with a fast
+		// clock cannot make freshness look negative.
+		newest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "spanlens_writer_newest_row_timestamp_seconds",
+			Help: "Event time (Unix seconds) of the newest span or log row this writer has stored, capped at the current time.",
+		}, []string{"table"}),
 	}
 	w.buffered = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "spanlens_writer_buffered_rows", Help: "Rows waiting for or in a ClickHouse insert.",
 	}, func() float64 { return float64(w.Buffered()) })
 	if reg != nil {
-		reg.MustRegister(w.batchRows, w.duration, w.retries, w.buffered)
+		reg.MustRegister(w.batchRows, w.duration, w.retries, w.buffered, w.newest)
 	}
 	return w
 }
@@ -236,23 +247,36 @@ func (w *Writer) flushOnce(ctx context.Context) {
 
 func (w *Writer) insert(ctx context.Context, b Batch) error {
 	type job struct {
-		table string
-		n     int
-		do    func(ctx context.Context, token string) error
-		token string
+		table  string
+		n      int
+		do     func(ctx context.Context, token string) error
+		token  string
+		newest time.Time // zero for tables that do not feed the freshness gauge
 	}
 	var jobs []job
 	if len(b.Spans) > 0 {
-		jobs = append(jobs, job{"spans", len(b.Spans), func(c context.Context, tok string) error { return w.store.InsertSpans(c, b.Spans, tok) }, SpanToken(b.Spans)})
+		var newest time.Time
+		for i := range b.Spans {
+			if b.Spans[i].Timestamp.After(newest) {
+				newest = b.Spans[i].Timestamp
+			}
+		}
+		jobs = append(jobs, job{"spans", len(b.Spans), func(c context.Context, tok string) error { return w.store.InsertSpans(c, b.Spans, tok) }, SpanToken(b.Spans), newest})
 	}
 	if len(b.Logs) > 0 {
-		jobs = append(jobs, job{"logs", len(b.Logs), func(c context.Context, tok string) error { return w.store.InsertLogs(c, b.Logs, tok) }, LogToken(b.Logs)})
+		var newest time.Time
+		for i := range b.Logs {
+			if b.Logs[i].Timestamp.After(newest) {
+				newest = b.Logs[i].Timestamp
+			}
+		}
+		jobs = append(jobs, job{"logs", len(b.Logs), func(c context.Context, tok string) error { return w.store.InsertLogs(c, b.Logs, tok) }, LogToken(b.Logs), newest})
 	}
 	if len(b.Entries) > 0 {
-		jobs = append(jobs, job{"entry_spans", len(b.Entries), func(c context.Context, tok string) error { return w.store.InsertEntrySpans(c, b.Entries, tok) }, EntryToken(b.Entries)})
+		jobs = append(jobs, job{"entry_spans", len(b.Entries), func(c context.Context, tok string) error { return w.store.InsertEntrySpans(c, b.Entries, tok) }, EntryToken(b.Entries), time.Time{}})
 	}
 	if len(b.Edges) > 0 {
-		jobs = append(jobs, job{"edges_raw", len(b.Edges), func(c context.Context, tok string) error { return w.store.InsertEdges(c, b.Edges, tok) }, EdgeToken(b.Edges)})
+		jobs = append(jobs, job{"edges_raw", len(b.Edges), func(c context.Context, tok string) error { return w.store.InsertEdges(c, b.Edges, tok) }, EdgeToken(b.Edges), time.Time{}})
 	}
 	for _, j := range jobs {
 		backoff := w.cfg.MinBackoff
@@ -262,6 +286,7 @@ func (w *Writer) insert(ctx context.Context, b Batch) error {
 			if err == nil {
 				w.duration.WithLabelValues(j.table).Observe(w.now().Sub(start).Seconds())
 				w.batchRows.WithLabelValues(j.table).Observe(float64(j.n))
+				w.recordNewest(j.table, j.newest)
 				break
 			}
 			if ctx.Err() != nil {
@@ -280,6 +305,21 @@ func (w *Writer) insert(ctx context.Context, b Batch) error {
 		}
 	}
 	return nil
+}
+
+// recordNewest raises the freshness gauge for table to t, never past now and
+// never backwards (an old batch retried late must not make data look stale).
+func (w *Writer) recordNewest(table string, t time.Time) {
+	if t.IsZero() {
+		return
+	}
+	if now := w.now(); t.After(now) {
+		t = now
+	}
+	if v := float64(t.UnixNano()) / 1e9; v > w.newestSet[table] {
+		w.newestSet[table] = v
+		w.newest.WithLabelValues(table).Set(v)
+	}
 }
 
 // Tokens: table name plus a SHA-256 over the rows' identities in order. The
