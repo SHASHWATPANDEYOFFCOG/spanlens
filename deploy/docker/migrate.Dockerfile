@@ -5,7 +5,8 @@ WORKDIR /src
 # goose v3.30.2 (latest) still requires golang.org/x/net v0.62.0, which is affected by
 # CVE-2026-97044. Build it in a throwaway module with the patched x/net instead.
 RUN go mod init goose-build \
- && go get github.com/pressly/goose/v3@v3.30.2 golang.org/x/net@v0.64.0 \
+ && go get github.com/pressly/goose/v3/cmd/goose@v3.30.2 \
+ && go get golang.org/x/net@v0.64.0 \
  && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /go/bin/goose github.com/pressly/goose/v3/cmd/goose
 
 FROM gcr.io/distroless/static-debian13:nonroot
